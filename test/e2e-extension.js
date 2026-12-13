@@ -87,6 +87,12 @@ const mock = require('./mock-moodle-server');
     const dls = await sw.evaluate(() => new Promise((r) => chrome.downloads.search({}, r)));
     console.log('⬇️  téléchargements :', dls.map((d) => path.basename(d.filename) + ' (' + d.state + ')').join(', '));
 
+    // Connecteur Claude : le bouton « Copier le jeton Moodle » exporte le bon jeton
+    const exported = await page.evaluate(() => window.moodle.exportToken());
+    await page.click('.user-card button');
+    console.log('🤖 bouton « Copier le jeton Moodle » :', await page.locator('.modal button:has-text("Copier le jeton Moodle")').count() === 1, '— jeton exporté correct :', exported.token === server.TOKEN);
+    await page.click('.modal button[title]');
+
     // Hébreu
     await page.click('.user-card button');
     await page.click('.modal .lang-switch button[lang=he]');

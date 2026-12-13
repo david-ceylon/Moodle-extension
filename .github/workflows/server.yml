@@ -1,0 +1,33 @@
+# Tests the Moodle+ MCP server (Claude connector). Never deploys: deployment is done by hand with `fly deploy`.
+name: MCP server tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'server/**'
+      - 'src/main/moodle-client.js'
+      - 'src/main/sync.js'
+      - 'src/main/demo.js'
+      - 'test/mock-moodle-server.js'
+      - 'fly.toml'
+      - '.github/workflows/server.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm test
+        working-directory: server

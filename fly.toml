@@ -1,0 +1,32 @@
+# Moodle+ MCP server on Fly.io (connector for Claude). Deploy from the repository root:
+#   fly deploy --ha=false
+# Secrets (never in this file): MOODLE_TOKEN, CONNECTOR_PASSWORD — see server/README.md.
+app = "moodle-plus-david"
+primary_region = "fra"
+
+[build]
+  dockerfile = "server/Dockerfile"
+
+[env]
+  MOODLE_URL = "https://moodle.jct.ac.il"
+  TIMEZONE = "Asia/Jerusalem"
+  PORT = "8080"
+
+# The machine sleeps when nobody calls it and wakes up on the next request (1-2 s):
+# you pay only while it runs. No volume, no dedicated IPv4.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 25
+    hard_limit = 50
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1

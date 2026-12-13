@@ -534,6 +534,12 @@
       return true;
     },
     copy: async (text) => navigator.clipboard.writeText(text),
+    /** Moodle token, for the owner's own MCP server (fly secrets set MOODLE_TOKEN=…). */
+    exportToken: async () => {
+      const acc = await db.get('account');
+      if (!acc || acc.demo || !acc.token) throw new Error('[notLoggedIn] Non connecté');
+      return { siteUrl: acc.siteUrl, token: acc.token };
+    },
     openInMoodle: async (url) => ((await db.get('account'))?.demo ? demoNotice() : IS_NATIVE ? nativeOpenInMoodle(url) : openUrl(url)),
     openExternal: async (url) => openUrl(url),
     phonePairing: async () => null,

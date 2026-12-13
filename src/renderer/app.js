@@ -969,7 +969,7 @@ function Palette({ ctx, data, onClose }) {
 // ===========================================================================
 // Réglages & annonce
 // ===========================================================================
-function SettingsModal({ state, onClose, onChange, onLogout, onPair, onTestNotification }) {
+function SettingsModal({ state, onClose, onChange, onLogout, onPair, onTestNotification, onCopyToken }) {
   const s = state.settings;
   const where = IS_NATIVE ? 'native' : IS_EXT ? 'ext' : IS_WEB ? 'web' : 'app';
   return html`
@@ -1020,6 +1020,11 @@ function SettingsModal({ state, onClose, onChange, onLogout, onPair, onTestNotif
                 <button class="btn sm" onClick=${onTestNotification}><${Icon} name="bell" cls="sm" /> ${t('set.notif.test')}</button>
               </div>`}
             ${IS_NATIVE && html`<p class="faint small" style=${{ margin: '8px 0 0' }}>${t('set.notif.battery')}</p>`}
+          </div>`}
+        ${!state.demo && api.exportToken && html`
+          <div class="setting" style=${{ flexWrap: 'wrap' }}>
+            <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.mcp')}</div><div class="faint small">${t('set.mcpText')}</div></div>
+            <button class="btn" onClick=${onCopyToken}><${Icon} name="lock" cls="sm" /> ${t('set.mcpCopy')}</button>
           </div>`}
         <div class="setting">
           <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.theme')}</div></div>
@@ -1253,6 +1258,10 @@ function App() {
     ${palette && html`<${Palette} ctx=${ctx} data=${data} onClose=${() => setPalette(false)} />`}
     ${settingsOpen && html`<${SettingsModal} state=${state} onClose=${() => setSettingsOpen(false)} onPair=${() => { setSettingsOpen(false); setPairOpen(true); }}
         onTestNotification=${async () => { try { await api.testNotification(); toast(t('set.notif.sent')); } catch (e) { toast(cleanErr(e), 'error'); } }}
+        onCopyToken=${async () => {
+          if (!window.confirm(t('set.mcpConfirm'))) return;
+          try { const { token } = await api.exportToken(); await api.copy(token); toast(t('set.mcpCopied')); } catch (e) { toast(cleanErr(e), 'error'); }
+        }}
         onChange=${async (patch) => { const s = await api.setSettings(patch); setState((st) => ({ ...st, settings: s })); }}
         onLogout=${async (forget) => { setSettingsOpen(false); setState(await api.logout({ forgetDevice: forget })); setRoute({ view: 'feed' }); }} />`}
     ${announcement && html`<${AnnouncementModal} ctx=${ctx} courseId=${announcement.courseId} id=${announcement.id} onClose=${() => setAnnouncement(null)} />`}

@@ -44,6 +44,15 @@ L'extension observe la redirection finale `moodlemobile://token=…` grâce à l
 
 > Pourquoi le « mode développeur » ? Publier sur le Chrome Web Store demande un compte développeur (5 $) et une validation de Google. Le chargement manuel est gratuit et immédiat. L'extension fonctionne aussi dans **Edge**, **Brave** et **Opera** (même procédure, via `edge://extensions`, etc.).
 
+## 🤖 Connecteur Claude (serveur MCP)
+
+Le dossier `server/` contient un petit serveur qui permet à **Claude** (claude.ai et les applis Claude) de lire ton Moodle comme un **connecteur personnalisé** : cours, nouveautés, échéances, annonces, notes.
+- Il est en **lecture seule**, protégé par **OAuth avec un mot de passe**, et hébergé sur **Fly.io**.
+- Il s'**endort quand personne ne l'utilise**, donc il ne coûte que ses minutes d'activité.
+- Le jeton Moodle reste uniquement dans les **secrets Fly.io**. Pour l'obtenir : *Réglages → Connecteur Claude → Copier le jeton Moodle*, dans l'extension ou l'appli.
+
+Installation et déploiement : voir [`server/README.md`](server/README.md).
+
 ## 🌍 Langues
 
 **Réglages → Langue** (ou le sélecteur en haut de l'écran de connexion) : **Français**, **English** ou **עברית**. En hébreu, toute l'interface passe de droite à gauche : menu à droite, flèches inversées, dates et durées en hébreu. Les **notifications** et **rappels** sont envoyés dans la langue choisie. Les noms de cours et de fichiers restent tels qu'ils sont sur Moodle.
@@ -215,6 +224,8 @@ test/
   runner.test.js           tâche d'arrière-plan Android dans un bac à sable « QuickJS »
 src/runner/                tâche d'arrière-plan Android (notifications, rappels d'échéance)
 src/renderer/i18n.js       traductions de l'interface (français, anglais, hébreu)
+server/                    serveur MCP pour le connecteur Claude (OAuth, outils en lecture seule)
+fly.toml                   déploiement du serveur MCP sur Fly.io (machine en veille automatique)
 src/renderer/web-core.js   stockage et synchro communs (web-app, Android, extension)
 extension/                 extension Chrome : manifeste, tâche de fond, icônes
 scripts/build-extension.js fabrique l'extension dans dist-extension/

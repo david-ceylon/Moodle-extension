@@ -320,6 +320,13 @@ function registerIpc() {
   });
 
   ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(String(text)));
+  // Moodle token for the owner's own MCP server (Claude connector)
+  ipcMain.handle('token:export', () => {
+    const acc = account();
+    const token = store.getSecret('token');
+    if (!acc || acc.demo || !token) throw new Error('[notLoggedIn] Non connecté');
+    return { siteUrl: acc.siteUrl, token };
+  });
   ipcMain.handle('external:open', (_e, url) => shell.openExternal(url));
 
   // Jumelage du téléphone : lien (et QR code) contenant l'adresse du site et le jeton.

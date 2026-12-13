@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('moodle', {
   setSettings: (patch) => invoke('settings:set', patch),
   phonePairing: () => invoke('phone:pairing'),
   copy: (text) => invoke('clipboard:write', text),
+  exportToken: () => invoke('token:export'),
   on: (channel, cb) => {
     const allowed = ['state', 'sync:progress', 'auth:expired', 'navigate'];
     if (!allowed.includes(channel)) return () => {};

@@ -96,6 +96,15 @@ function createDemoClient() {
     core_webservice_get_site_info: () => ({ sitename: 'Moodle — Université de Démonstration', siteurl: SITE, userid: 7, fullname: 'Étudiant Démo', firstname: 'Étudiant', userpictureurl: '', release: '4.3 (demo)' }),
     core_enrol_get_users_courses: () => COURSES.map((c) => ({ id: c.id, fullname: c.fullname, displayname: c.fullname, shortname: c.shortname, progress: c.progress, isfavourite: !!c.fav, lastaccess: start - c.id * 3600, summary: '' })),
     core_course_get_contents: ({ courseid }) => buildContents(COURSES.find((c) => c.id === courseid), start),
+    // Modules dont les fichiers ont changé depuis `since` (même forme que l'API Moodle)
+    core_course_get_updates_since: ({ courseid, since }) => ({
+      instances: buildContents(COURSES.find((c) => c.id === courseid), start)
+        .flatMap((s) => s.modules)
+        .map((m) => ({ m, t: Math.max(0, ...(m.contents || []).map((f) => f.timemodified || 0)) }))
+        .filter(({ t }) => t >= since)
+        .map(({ m, t }) => ({ contextlevel: 'module', id: m.id, updates: [{ name: 'fileareas', timeupdated: t }] })),
+      warnings: [],
+    }),
     gradereport_user_get_grade_items: ({ courseid }) => {
       const items = [];
       if (courseid === 101) items.push({ id: 1, itemname: 'TP 1 — Mise en pratique', itemtype: 'mod', cmid: 101013, graderaw: 15.5, gradeformatted: '15,50', grademax: 20, percentageformatted: '77,50 %', gradedategraded: start - 2 * D, feedback: 'Très bon travail, attention à la complexité de votre fonction de tri.' });
