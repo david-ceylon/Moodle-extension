@@ -62,6 +62,25 @@ fly deploy --ha=false
 curl https://moodle-plus-david.fly.dev/healthz     # {"ok":true}
 ```
 
+## Deploy from your phone (GitHub Actions)
+
+No computer needed: the workflow **Deploy MCP server (Fly.io)** runs flyctl on GitHub. It runs
+only when you start it by hand, never on push.
+
+1. **Fly.io token** — on fly.io (signed in): *Dashboard → Personal organization → Tokens →
+   Create organization token* (name it `github-deploy`). Copy it.
+2. **Moodle token** — in the Moodle+ app: *Settings → Claude connector → Copy Moodle token*.
+3. **GitHub secrets** — github.com/david-ceylon/Moodle-extension → *Settings → Secrets and
+   variables → Actions → New repository secret*, three times:
+   `FLY_API_TOKEN`, `MOODLE_TOKEN`, `CONNECTOR_PASSWORD` (8+ characters).
+4. **Run** — *Actions → Deploy MCP server (Fly.io) → Run workflow* (app name `moodle-plus-david`
+   by default). The run summary shows the connector URL.
+
+The workflow creates the app if needed, stores the two secrets on Fly (through stdin, never
+printed), then runs `fly deploy --ha=false --remote-only`. After the first successful run you can
+delete `MOODLE_TOKEN` and `CONNECTOR_PASSWORD` from GitHub: Fly keeps its own copies, and later
+runs keep them when the GitHub secrets are absent.
+
 ## Add the connector in Claude
 
 1. claude.ai → **Settings → Connectors → Add custom connector**.
