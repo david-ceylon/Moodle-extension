@@ -29,5 +29,8 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
         working-directory: server
+      - name: Browser for the password-page test
+        run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+        working-directory: server
       - run: npm test
         working-directory: server

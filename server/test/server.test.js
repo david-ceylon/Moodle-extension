@@ -53,6 +53,8 @@ async function oauthLogin(base, { password = PASSWORD } = {}) {
   assert.match(html, /type="password"/);
   assert.match(html, /sent back to <b>claude\.ai<\/b>/);
   assert.strictEqual(page.headers.get('x-frame-options'), 'DENY');
+  // The form must be allowed to end on the client's callback (browsers apply form-action to the redirect)
+  assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/claude\.ai;/);
   const login = await fetch(`${base}/oauth/login`, {
     method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: form({ client_id: client.client_id, redirect_uri: REDIRECT, state: 'xyz', code_challenge: challenge, scope: '', resource: `${base}/mcp`, password }),

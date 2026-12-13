@@ -77,10 +77,27 @@ function hostOf(url) {
   try { return new URL(url).host; } catch { return String(url); }
 }
 
-/** Login pages: no scripts, no framing (clickjacking), never cached. */
-function sendPage(res, status, html) {
+/**
+ * CSP source for the client's redirect URI. Browsers apply `form-action` to the redirect that follows
+ * a form POST too, so the login form must be allowed to end up on the client's callback (e.g. claude.ai),
+ * otherwise Chrome silently blocks the submission. The URI was already checked against the client's
+ * registered redirect URIs.
+ */
+function redirectSource(redirectUri) {
+  try {
+    const u = new URL(redirectUri);
+    if (u.origin && u.origin !== 'null') return u.origin; // https://claude.ai
+    return /^[a-z][a-z0-9+.-]*:$/i.test(u.protocol) ? u.protocol : null; // custom scheme of a native app
+  } catch {
+    return null;
+  }
+}
+
+/** Login pages: no scripts, no framing (clickjacking), never cached; the form may only go to us and back to the client. */
+function sendPage(res, status, html, redirectUri) {
+  const back = redirectSource(redirectUri);
   res.status(status).type('html').set({
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${back ? ' ' + back : ''}; frame-ancestors 'none'`,
     'Cache-Control': 'no-store',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -146,7 +163,7 @@ class StatelessOAuthProvider {
   // --- Authorization: show the password page -------------------------------------------------
 
   async authorize(client, params, res) {
-    sendPage(res, 200, this.loginPage(client, params));
+    sendPage(res, 200, this.loginPage(client, params), params.redirectUri);
   }
 
   loginPage(client, params, error) {
@@ -204,12 +221,12 @@ ${inputs}
 
     const recent = (this.failures.get(ip) || []).filter((t) => Date.now() - t < LOGIN_WINDOW_MS);
     if (recent.length >= LOGIN_MAX_FAILURES) {
-      return sendPage(res, 429, this.loginPage(client, params, 'Too many attempts. Try again in 15 minutes.'));
+      return sendPage(res, 429, this.loginPage(client, params, 'Too many attempts. Try again in 15 minutes.'), params.redirectUri);
     }
     if (!samePassword(body.password || '', this.password)) {
       recent.push(Date.now());
       this.failures.set(ip, recent);
-      return sendPage(res, 401, this.loginPage(client, params, 'Wrong password.'));
+      return sendPage(res, 401, this.loginPage(client, params, 'Wrong password.'), params.redirectUri);
     }
     this.failures.delete(ip);
 
