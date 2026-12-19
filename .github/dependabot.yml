@@ -1,0 +1,56 @@
+# Dependabot configuration — security updates only.
+#
+# open-pull-requests-limit: 0 turns off routine version-update PRs, so Dependabot opens a PR
+# only to fix a published vulnerability (a "security update"). Security updates of the same
+# directory are grouped into one PR, to keep the number of merges (= deployments) low.
+#
+# This file alone does not switch alerts on: in Settings → Code security, enable
+# "Dependabot alerts" and "Dependabot security updates" (see SECURITY.md).
+#
+# Never enable auto-merge on these PRs: merging to the default branch deploys.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "security(deps)"
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directory: "/server"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "security(deps)"
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "security(deps)"
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "security(deps)"
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
