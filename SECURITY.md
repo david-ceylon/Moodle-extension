@@ -24,10 +24,15 @@ this repository is public.
 | User Moodle tokens | On each device: Electron `safeStorage` (desktop), `chrome.storage` (extension), app storage (Android), browser storage (web app) | Full access to that user's Moodle account |
 
 Notes:
-- `android/app/moodleplus-public.keystore` (password `moodleplus`) is committed on purpose for
-  local builds. It must never sign a published release: if the `ANDROID_KEYSTORE_*` secrets are
-  missing, `android.yml` would fall back to it. Check this before approving any change to
-  `android/app/build.gradle` or `.github/workflows/android.yml`.
+- No signing key is kept in the repository. The old `android/app/moodleplus-public.keystore`
+  (public password `moodleplus`) was removed and retired in December 2026: it stays in git
+  history, so treat any APK signed with it as untrusted. The release key and its password exist
+  only in the GitHub secrets above and in the owner's offline backup.
+- `android.yml` fails if any `ANDROID_KEYSTORE_*` secret is missing, and `build.gradle` leaves the
+  release build unsigned without `MOODLEPLUS_KEYSTORE`: there is no fallback key. Check that this
+  still holds before approving any change to `android/app/build.gradle` or
+  `.github/workflows/android.yml`. `android/.gitignore` ignores `*.jks` and `*.keystore`.
+- Rotating the release key forces every user to uninstall and reinstall the app once.
 - `.gitignore` does not list `.env`: never create one at the repository root.
 
 ## 2. Authentication
