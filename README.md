@@ -90,7 +90,7 @@ Sur **ordinateur**, les mêmes notifications et rappels s'affichent tant que l'a
 
 Chaque modification du code reconstruit l'APK automatiquement (workflow **Appli Android**). Pour mettre à jour, retéléchargez-le et installez-le par-dessus : vos données sont conservées.
 
-> **Signature :** par défaut, l'APK est signé avec une clé incluse dans le dépôt (`android/app/moodleplus-public.keystore`). Ça suffit pour un usage personnel. Pour une clé vraiment privée, créez-en une avec `keytool`, puis ajoutez les secrets GitHub `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` et `ANDROID_KEY_ALIAS`. Attention : changer de clé oblige à désinstaller puis réinstaller l'appli une fois.
+> **Signing:** the published APK is signed only with a private key stored in the GitHub secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`; the **Appli Android** workflow fails if they are missing. No key is kept in this repository. For a local build, use `gradlew assembleDebug`. Changing the key means uninstalling and reinstalling the app once.
 
 ## 📱 Sur iPhone (ou sans installer d'APK) : la web-app
 

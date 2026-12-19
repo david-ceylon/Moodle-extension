@@ -43,14 +43,20 @@ jobs:
       - run: npm test
       - name: Interface embarquée dans l'appli
         run: NATIVE=1 node scripts/build-web.js && npx cap sync android
-      - name: Clé de signature privée (facultative, secret ANDROID_KEYSTORE_BASE64)
+      - name: Release signing key (required ANDROID_KEYSTORE_* secrets)
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "$KS" ]; then
-            echo "$KS" | base64 -d > android/app/private.keystore
-            echo "MOODLEPLUS_KEYSTORE=private.keystore" >> "$GITHUB_ENV"
+          # Never publish an APK signed with a missing or public key.
+          if [ -z "$KS" ] || [ -z "$KS_PASSWORD" ] || [ -z "$KS_ALIAS" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS secrets are required"
+            exit 1
           fi
+          echo "$KS" | base64 -d > android/app/private.keystore
+          echo "MOODLEPLUS_KEYSTORE=private.keystore" >> "$GITHUB_ENV"
+          echo "Signing key loaded from secrets (alias set, password set)."
       - name: Compilation de l'APK
         working-directory: android
         env:
