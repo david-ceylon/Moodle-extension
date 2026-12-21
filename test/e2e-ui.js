@@ -347,6 +347,60 @@ test('session expirée : hors ligne, puis reconnexion sans rien perdre', {}, asy
   assert.equal(await page.locator('.notice').count(), 0);
 });
 
+test('lien de connexion périmé ou d’une autre personne : le compte n’est pas remplacé sans demander', {}, async ({ page, campus, origin, link }) => {
+  await page.locator('.feed-item').first().locator('button:has-text("Marquer comme lu")').click();
+  await page.waitForSelector('.feed-item:not(.unread)');
+  const read = () => page.locator('.feed-item:not(.unread)').count();
+  const base = link.split('#')[0];
+  /** Ouvre un lien, répond à la question posée, et renvoie cette question. */
+  const open = async (url, accept) => {
+    const asked = page.waitForEvent('dialog');
+    await page.goto('about:blank');
+    await Promise.all([page.goto(url), asked.then((d) => (accept ? d.accept() : d.dismiss()))]);
+    await page.waitForSelector('.feed-item');
+    await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
+    return (await asked).message();
+  };
+  const old = Buffer.from(JSON.stringify({ s: origin, n: 'Campus', t: 'jeton-perime' })).toString('base64url');
+  assert.match(await open(`${base}#pair=${old}`, true), /pas valide/);
+  assert.equal(await read(), 1);
+  assert.equal(await page.locator('.notice').count(), 0, 'l’ancien compte marche toujours');
+
+  const { call } = campus;
+  campus.call = async (fn, args) => (fn === 'core_webservice_get_site_info' ? { ...(await call(fn, args)), userid: 88, fullname: 'Malo Perrin' } : call(fn, args));
+  assert.match(await open(link, false), /נועה Lefèvre.*Malo Perrin/);
+  assert.equal(await read(), 1, 'refusé : rien ne change');
+  await open(link, true);
+  assert.equal(await read(), 0, 'accepté : on repart de zéro');
+  assert.match(await page.textContent('.user-card'), /Malo Perrin/);
+});
+
+test('deux synchronisations en même temps : la plus ancienne n’écrase pas la plus récente', {}, async ({ page, campus }) => {
+  await page.evaluate(async () => {
+    const db = window.MoodleWebCore.openKV();
+    const acc = await db.get('account');
+    const t = Math.floor(Date.now() / 1000);
+    window.syncAt = (now, wait = () => {}) => {
+      const client = new window.MoodleClientLib.MoodleClient(acc.siteUrl, acc.token);
+      const { call } = client;
+      client.call = async (fn, args) => { const r = await call.call(client, fn, args); if (fn.startsWith('message_popup')) await wait(); return r; };
+      return window.MoodleWebCore.syncOnce({ db, client, now });
+    };
+    // La première a déjà lu les cours, mais traîne avant de finir
+    await new Promise((ready) => { window.slowSync = window.syncAt(t - 5, () => { ready(); return new Promise((r) => { window.release = r; }); }); });
+    window.fastSync = () => window.syncAt(t);
+  });
+  campus.publishSomething();
+  const seen = await page.evaluate(async () => {
+    const fast = await window.fastSync();
+    window.release();
+    const slow = await window.slowSync;
+    const has = (data) => JSON.stringify(data.courses).includes('Nouvelle fiche');
+    return { fast: fast.newItems.length, slow: slow.newItems.length, saved: has(await window.MoodleWebCore.openKV().get('data')), returned: has(slow.data) };
+  });
+  assert.deepEqual(seen, { fast: 1, slow: 0, saved: true, returned: true });
+});
+
 test('un écran qui plante ne bloque pas le reste', { corrupt: true }, async ({ page }) => {
   await page.click('.nav-item:has-text("Notes")');
   await page.waitForSelector('.empty:has-text("Un problème est survenu")');
@@ -385,7 +439,8 @@ function serveWeb() {
 
 /** Un test : son propre faux Moodle et son propre navigateur vierge. */
 async function run(browser, base, { options, fn }) {
-  const server = await mock.start(0, createCampus());
+  const campus = createCampus();
+  const server = await mock.start(0, campus);
   server.slow = options.slow || 0;
   const origin = `http://127.0.0.1:${server.address().port}`;
   const link = `${base}#pair=${Buffer.from(JSON.stringify({ s: origin, n: 'Campus', t: server.TOKEN })).toString('base64url')}`;
@@ -416,7 +471,7 @@ async function run(browser, base, { options, fn }) {
         await page.waitForSelector(`html[lang=${options.lang}] .feed-item`);
       }
     }
-    await fn({ page, context, server, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
+    await fn({ page, context, server, campus, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
     if (!options.corrupt) assert.deepEqual(errors, [], 'erreurs dans la page');
   } finally {
     await context.close();

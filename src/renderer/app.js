@@ -1070,7 +1070,7 @@ function GradesList({ course }) {
           <div class="mod-icon" style=${{ background: 'var(--ok-soft)', color: 'var(--ok)' }}><${Icon} name="award" /></div>
           <div class="grow">
             <div class="deadline-name" dir="auto">${g.name}</div>
-            <div class="faint small"><${Meta} items=${[g.time ? t('grades.graded', fmtRelative(g.time)) : '', g.percentage && g.percentage !== '-' ? g.percentage : '']} /></div>
+            <div class="faint small"><${Meta} items=${[g.time ? t('grades.graded', fmtRelative(g.time)) : '', g.percentage && g.percentage !== '-' ? g.percentage.replace(/\s+%/, '\u00a0%') : '']} /></div>
             ${g.feedback && html`<div class="muted small feedback align" dir="auto">💬 ${preview(g.feedback)}</div>`}
           </div>
           <div class="nowrap"><${Grade} grade=${g.grade} max=${g.max} /></div>

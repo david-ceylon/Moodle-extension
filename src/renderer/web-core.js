@@ -109,6 +109,11 @@
     let result = null;
     await db.update(['account', 'data', 'snapshot', 'feed', 'lastSync'], (cur) => {
       if (!sameAccount(client, cur.account)) return null;
+      // Une synchronisation commencée APRÈS celle-ci (page et tâche de fond en même temps) est déjà enregistrée : elle est plus récente
+      if (cur.data && cur.lastSync > now && cur.lastSync <= Date.now() / 1000) {
+        result = { data: cur.data, feed: cur.feed || [], newItems: [], first: false };
+        return null;
+      }
       result = S.applySync(data, cur, now);
       const saved = { data, snapshot: result.snapshot, feed: result.feed, lastSync: now, expiredNotified: false };
       if (result.otherUser) saved.sentReminders = {};

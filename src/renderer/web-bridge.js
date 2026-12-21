@@ -264,15 +264,24 @@
 
   // ---------- Compte : connexion, jumelage, démo, déconnexion ----------
 
-  /** Enregistre le compte. Les données déjà présentes ne sont gardées que si c'est la même personne qui se reconnecte. */
-  async function connect(acc) {
+  /**
+   * Enregistre le compte. Les données déjà présentes ne sont gardées que si c'est la même personne qui se reconnecte.
+   * `fromLink` : lien de jumelage ouvert. Il peut venir de quelqu'un d'autre, ou être périmé : on ne remplace pas un compte
+   * qui marche sans demander. Renvoie false si rien n'a changé.
+   */
+  async function connect(acc, { fromLink = false } = {}) {
     const next = buildClient(acc);
     const prev = await loadAccount();
     let keep = !!prev && !prev.demo && !acc.demo && prev.siteUrl === acc.siteUrl;
     const data = keep ? await db.get('data') : null;
-    if (data) {
-      const info = await next.tryCall('core_webservice_get_site_info', {}, null).catch(() => null);
-      keep = !info || info.userid === (data.site && data.site.user && data.site.user.id);
+    const user = data && data.site && data.site.user;
+    if (user) {
+      const info = await next.call('core_webservice_get_site_info').catch((e) => {
+        if (fromLink && isAuthError(e)) throw new Error('[badPairing] Lien de connexion périmé');
+        return null;
+      });
+      keep = !info || info.userid === user.id;
+      if (!keep && fromLink && !confirm(say('replace')(user.fullname, Sync.oneLine(info.fullname)))) return false;
     }
     if (keep) await db.set('account', acc);
     else await db.reset(['settings'], { account: acc });
@@ -281,6 +290,7 @@
     syncError = null;
     expiredShown = false;
     if (!IS_EXT && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // évite que le navigateur efface les données
+    return true;
   }
 
   /** L'interface s'affiche tout de suite ; la première synchronisation continue et montre sa progression. */
@@ -317,18 +327,16 @@
     const { hash } = location;
     history.replaceState(null, '', location.pathname + location.search); // le jeton disparaît de la barre d'adresse
     await settings(); // langue des messages
-    let acc;
     try {
-      acc = decodePairing(hash);
-    } catch {
+      const acc = decodePairing(hash);
+      const prev = await loadAccount();
+      if (prev && !prev.demo && prev.siteUrl !== acc.siteUrl && !confirm(say('replace')(new URL(prev.siteUrl).hostname, new URL(acc.siteUrl).hostname))) return false;
+      return await connect(acc, { fromLink: true });
+    } catch (e) {
+      if (!/^\[badPairing\]/.test(e.message)) throw e;
       alert(say('badLink'));
       return false;
     }
-    const prev = await loadAccount();
-    // Un lien reçu de quelqu'un d'autre ne doit pas remplacer un compte sans demander
-    if (prev && !prev.demo && prev.siteUrl !== acc.siteUrl && !confirm(say('replace')(new URL(prev.siteUrl).hostname, new URL(acc.siteUrl).hostname))) return false;
-    await connect(acc);
-    return true;
   }
 
   function decodeTokenUrl(url) {

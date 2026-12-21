@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { MoodleError } = require('../src/main/moodle-client');
 const S = require('../src/main/sync');
+const { createCampus } = require('./campus');
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -190,3 +191,41 @@ for (const lateData of [false, true]) {
     assert.ok(checked > total * 3, `${checked} nouveautés`);
   });
 }
+
+/** Copie où quelques valeurs, au hasard, sont vides, absentes ou d'un type inattendu. */
+function damage(value, random, p) {
+  if (random() < p) return [null, undefined, '', 0, -1, 'x', true, [], {}, [null]][Math.floor(random() * 10)];
+  if (Array.isArray(value)) return value.map((v) => damage(v, random, p));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, damage(v, random, p)]));
+}
+
+test('données abîmées : un élément vide ou illisible ne fait jamais échouer la synchronisation', async () => {
+  const now = 1_800_000_000;
+  for (let seed = 1; seed <= 120; seed++) {
+    const random = randomFrom(seed);
+    const campus = createCampus({ now, courses: 6, bigCourse: 20 });
+    const client = {
+      retryDelay: 0,
+      async call(fn, args) {
+        const answer = clone(await campus.call(fn, args));
+        return fn === 'core_webservice_get_site_info' ? answer : clone({ x: damage(answer, random, [0.002, 0.01, 0.04][seed % 3]) }).x;
+      },
+    };
+    const store = { data: null, snapshot: null, feed: [], lastSync: 0 };
+    for (let k = 0; k < 2; k++) {
+      const at = now + k * HOUR;
+      let data;
+      try {
+        data = await S.fetchEverything(client, { now: at, prev: store.data, snapshot: store.snapshot });
+      } catch (e) {
+        if (e instanceof MoodleError) continue; // la réponse entière est illisible : les données précédentes restent affichées
+        throw new Error(`graine ${seed} : ${e.message}`, { cause: e });
+      }
+      const r = S.applySync(data, store, at);
+      Object.assign(store, clone({ data, snapshot: r.snapshot, feed: r.feed, lastSync: at }));
+      const notes = [...S.buildNotifications(r.newItems, data), ...S.dueReminders(data.deadlines, {}, at, data).reminders];
+      for (const n of notes) assert.doesNotMatch(`${n.title} ${n.body}`, /undefined|\[object|NaN|null/, `graine ${seed}`);
+    }
+  }
+});

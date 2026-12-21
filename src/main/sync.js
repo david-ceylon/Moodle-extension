@@ -77,9 +77,14 @@ function decodeEntities(text) {
 const SOFT = '\u0001'; // changement de ligne
 const PARA = '\u0002'; // changement de paragraphe
 
+/** Texte tel quel ; '' pour tout ce qui n'en est pas un. */
+function plain(value) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+}
+
 /** HTML → texte lisible sur plusieurs lignes (paragraphes, listes, tableaux). Un texte sans balise garde ses retours à la ligne. */
 function stripHtml(html) {
-  let s = String(html === null || html === undefined ? '' : html).replace(/\r\n?/g, '\n');
+  let s = plain(html).replace(/\r\n?/g, '\n');
   if (/<\/?[a-z][^<>]*>|<!--/i.test(s)) {
     s = s
       .replace(/<!--[\s\S]*?-->/g, '')
@@ -147,13 +152,23 @@ function extractImages(html, max = 10) {
 }
 
 function fileNameFromUrl(url) {
-  const last = String(url).split(/[?#]/)[0].split('/').pop();
+  const last = plain(url).split(/[?#]/)[0].split('/').pop();
   try { return decodeURIComponent(last); } catch { return last; }
 }
 
 function cmidFromUrl(url) {
   const m = /\/mod\/\w+\/view\.php\?(?:[^#]*&)?id=(\d+)/.exec(url || '');
   return m ? Number(m[1]) : null;
+}
+
+/** Éléments valables d'une liste : un seul élément vide ou illisible ne doit pas faire échouer toute la synchronisation. */
+function rows(list) {
+  return Array.isArray(list) ? list.filter((x) => x && typeof x === 'object') : [];
+}
+
+/** Nombre (date, taille…) ; 0 s'il est absent ou illisible. */
+function num(value) {
+  return Number.isFinite(Number(value)) ? Number(value) : 0;
 }
 
 /** Plus grande date d'une liste (une liste vide donne 0 ; marche aussi avec des milliers d'éléments). */
@@ -166,15 +181,16 @@ function latest(times) {
 // ---------------------------------------------------------------------------
 
 function normalizeFile(f) {
+  const name = plain(f.filename) || fileNameFromUrl(f.fileurl) || '—';
   return {
-    name: f.filename,
-    path: (f.filepath || '/') + f.filename,
+    name,
+    path: (plain(f.filepath) || '/') + name,
     type: f.type, // 'file' | 'url' | 'content'
     url: f.type === 'url' ? decodeEntities(f.fileurl || '') : ClientLib.stripToken(f.fileurl),
-    size: f.filesize || 0,
-    mimetype: f.mimetype || '',
-    time: f.timemodified || f.timecreated || 0,
-    created: f.timecreated || f.timemodified || 0,
+    size: num(f.filesize),
+    mimetype: plain(f.mimetype),
+    time: num(f.timemodified) || num(f.timecreated),
+    created: num(f.timecreated) || num(f.timemodified),
   };
 }
 
@@ -186,12 +202,12 @@ function extras(html) {
 }
 
 function normalizeModule(m) {
-  const files = (m.contents || [])
+  const files = rows(m.contents)
     .filter((f) => f.type === 'file' || f.type === 'url')
     // Les pages (mod_page) et les livres ont un "index.html" interne qui n'intéresse personne.
     .filter((f) => !((m.modname === 'page' || m.modname === 'book') && f.filename === 'index.html'))
     .map((f) => normalizeFile(f));
-  const name = oneLine(m.name) || m.modname;
+  const name = oneLine(m.name) || m.modname || '—';
   // Lien : Moodle « nettoie » le nom (ponctuation retirée) → on affiche celui de l'activité (le chemin, lui, sert d'identifiant)
   for (const f of files) if (f.type === 'url') f.name = name;
   const out = {
@@ -204,9 +220,9 @@ function normalizeModule(m) {
     availability: m.availabilityinfo ? oneLine(m.availabilityinfo) : null,
     completion: m.completiondata ? m.completiondata.state : null,
     // « Ouvert le : » → « Ouvert le » (l'interface ajoute sa propre ponctuation)
-    dates: (m.dates || []).filter((d) => d.timestamp).map((d) => ({ label: oneLine(d.label).replace(/\s*:$/, ''), time: d.timestamp })),
+    dates: rows(m.dates).filter((d) => num(d.timestamp)).map((d) => ({ label: oneLine(d.label).replace(/\s*:$/, ''), time: num(d.timestamp) })),
     files,
-    lastModified: (m.contentsinfo && m.contentsinfo.lastmodified) || latest(files.map((f) => f.time)),
+    lastModified: num(m.contentsinfo && m.contentsinfo.lastmodified) || latest(files.map((f) => f.time)),
   };
   return Object.assign(out, extras(m.description));
 }
@@ -221,7 +237,7 @@ function orderSections(list) {
     if (done.has(s.id)) return;
     done.add(s.id);
     out.push(parent && parent.name ? { ...s, name: `${parent.name} › ${s.name || ''}` } : s);
-    for (const m of s.modules || []) {
+    for (const m of rows(s.modules)) {
       if (m.modname !== 'subsection') continue;
       let id = null;
       try { id = Number(JSON.parse(m.customdata).sectionid); } catch { /* format inconnu */ }
@@ -251,18 +267,19 @@ function normalizeLabels(modules) {
 }
 
 function normalizeSections(contents) {
-  return orderSections(contents || []).map((s) => {
+  return orderSections(rows(contents)).map((s) => {
+    const modules = rows(s.modules);
     const out = {
       id: s.id,
-      name: oneLine(s.name) || `Section ${s.section}`,
+      name: oneLine(s.name) || `Section ${num(s.section)}`,
       summary: cut(stripHtml(s.summary), TEXT_MAX),
-      modules: (s.modules || []).filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m)),
+      modules: modules.filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m)),
       ...extras(s.summary),
     };
     // Section verrouillée : Moodle ne donne que la raison (« Disponible à partir du 12 janvier »)
     const availability = oneLine(s.availabilityinfo);
     if (availability) out.availability = availability;
-    const labels = normalizeLabels(s.modules || []);
+    const labels = normalizeLabels(modules);
     if (labels.length) out.labels = labels;
     return out;
   });
@@ -272,15 +289,15 @@ function normalizeSections(contents) {
 function courseInfo(c) {
   return {
     id: c.id,
-    fullname: oneLine(c.displayname || c.fullname),
+    fullname: oneLine(c.displayname || c.fullname) || oneLine(c.shortname) || `Moodle ${c.id}`,
     shortname: oneLine(c.shortname),
     summary: cut(stripHtml(c.summary), 500),
     progress: typeof c.progress === 'number' ? Math.round(c.progress) : null,
-    lastaccess: c.lastaccess || 0,
+    lastaccess: num(c.lastaccess),
     favourite: !!c.isfavourite,
     hidden: !!c.hidden,
-    startdate: c.startdate || 0,
-    enddate: c.enddate || 0,
+    startdate: num(c.startdate),
+    enddate: num(c.enddate),
   };
 }
 
@@ -310,7 +327,7 @@ function nameCourses(courses) {
 }
 
 function normalizeGrades(items) {
-  const list = (items || [])
+  const list = rows(items)
     .filter((g) => g.itemtype !== 'course' && g.itemtype !== 'category')
     .filter((g) => g.graderaw !== null && g.graderaw !== undefined)
     .map((g) => {
@@ -325,38 +342,38 @@ function normalizeGrades(items) {
         max: isNumber && Number(g.grademax) > 0 ? Number(g.grademax) : null,
         percentage: percentage && percentage !== '-' && percentage !== grade ? percentage : null,
         feedback: cut(stripHtml(g.feedback), 3000),
-        time: g.gradedategraded || g.gradedatesubmitted || 0,
+        time: num(g.gradedategraded) || num(g.gradedatesubmitted),
         moduleId: g.cmid || null,
       };
     });
-  const total = (items || []).find((g) => g.itemtype === 'course');
+  const total = rows(items).find((g) => g.itemtype === 'course');
   const totalText = total ? oneLine(total.gradeformatted) : '';
   return { grades: list, courseGrade: totalText && totalText !== '-' ? totalText : null };
 }
 
 function normalizeAnnouncement(d, forum) {
-  const attachments = (d.attachments || []).map((a) => ({ name: a.filename, url: ClientLib.stripToken(a.fileurl), size: a.filesize || 0, mimetype: a.mimetype || '' }));
+  const attachments = rows(d.attachments).map((a) => ({ name: plain(a.filename) || fileNameFromUrl(a.fileurl) || '—', url: ClientLib.stripToken(a.fileurl), size: num(a.filesize), mimetype: plain(a.mimetype) }));
   for (const img of extractImages(d.message)) if (!attachments.some((a) => a.url === img.url || a.name === img.name)) attachments.push(img);
   return {
     id: d.discussion || d.id,
     forumId: forum.id,
     moduleId: forum.cmid || null,
-    subject: oneLine(d.subject || d.name),
+    subject: oneLine(d.subject || d.name) || '—',
     message: cut(stripHtml(d.message), 12000),
     links: extractLinks(d.message),
     author: oneLine(d.userfullname),
     authorPicture: ClientLib.stripToken(d.userpictureurl) || null,
     // Une annonce peut être programmée : elle compte à partir du moment où elle devient visible
-    time: latest([d.created || 0, d.timestart || 0]) || d.timemodified || d.modified || 0,
+    time: latest([num(d.created), num(d.timestart)]) || num(d.timemodified) || num(d.modified),
     attachments,
   };
 }
 
 function normalizeDeadline(e, now) {
-  const time = e.timesort || e.timestart;
+  const time = num(e.timesort) || num(e.timestart);
   return {
     id: e.id,
-    name: oneLine(e.activityname || e.name),
+    name: oneLine(e.activityname || e.name) || '—',
     title: oneLine(e.name),
     courseId: (e.course && e.course.id) || e.courseid,
     courseName: e.course ? oneLine(e.course.fullname) : '',
@@ -377,10 +394,10 @@ function normalizeNotification(n) {
   const text = small && oneLine(small) !== subject ? small : stripHtml(n.fullmessage);
   return {
     id: n.id,
-    subject: subject || cut(oneLine(text), 120),
+    subject: subject || cut(oneLine(text), 120) || 'Moodle',
     text: oneLine(text) === subject ? '' : cut(text, 500),
     url: n.contexturl ? decodeEntities(n.contexturl) : null,
-    time: n.timecreated,
+    time: num(n.timecreated),
     component: n.component,
   };
 }
@@ -420,11 +437,17 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   const failed = [];
   let streak = 0;
 
+  /** Toutes les fonctions utilisées ici renvoient une liste ou un objet : le reste est une panne, pas un contenu vide. */
+  const ask = async (fn, args) => {
+    const value = await client.call(fn, args);
+    if (!value || typeof value !== 'object') throw new ClientLib.MoodleError(`[serverError] Réponse vide (${fn})`, 'parse', fn);
+    return value;
+  };
   /** Appel tolérant : une panne passagère est retentée une fois, puis signalée. Jamais d'exception sauf session expirée ou Moodle en panne. */
   const attempt = async (fn, args, part) => {
     for (let tries = 1; ; tries++) {
       try {
-        const value = await client.call(fn, args);
+        const value = await ask(fn, args);
         streak = 0;
         return { ok: true, value };
       } catch (e) {
@@ -441,19 +464,20 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
       }
     }
   };
-  /** Comme client.call, avec un second essai si la panne est passagère (appels sans lesquels rien n'est possible). */
+  /** Appel sans lequel rien n'est possible : second essai si la panne est passagère, puis exception. */
   const required = async (fn, args) => {
     try {
-      return await client.call(fn, args);
+      return await ask(fn, args);
     } catch (e) {
       if (ClientLib.isAuthError(e) || !ClientLib.isTransientError(e) || e.code === 'timeout') throw e;
-      return client.call(fn, args);
+      return ask(fn, args);
     }
   };
 
   onProgress('profile', 0.02);
   const info = await required('core_webservice_get_site_info');
   const userid = info.userid;
+  if (!userid) throw new ClientLib.MoodleError('[serverError] Réponse incomplète (core_webservice_get_site_info)', 'parse', 'core_webservice_get_site_info');
   const sameUser = prev && prev.site && prev.site.user && prev.site.user.id === userid;
   const known = new Map(sameUser ? prev.courses.map((c) => [c.id, c]) : []);
   /** Partie non reçue : on garde ce qu'on affichait si la panne est passagère, sinon elle est inconnue. */
@@ -465,7 +489,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   };
 
   onProgress('courses', 0.05);
-  const rawCourses = (await required('core_enrol_get_users_courses', { userid })) || [];
+  const rawCourses = rows(await required('core_enrol_get_users_courses', { userid })).filter((c) => c.id);
 
   let doneCount = 0;
   const courses = await mapLimit(rawCourses, PARALLEL, async (c) => {
@@ -485,7 +509,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
 
       const grades = await attempt('gradereport_user_get_grade_items', { courseid: c.id, userid }, `grades:${c.id}`);
       if (grades.ok) {
-        const report = grades.value && grades.value.usergrades && grades.value.usergrades[0];
+        const report = rows(grades.value.usergrades)[0];
         Object.assign(course, normalizeGrades(report && report.gradeitems));
       } else unchecked(course, 'G', grades.transient, (old) => { course.grades = old.grades; course.courseGrade = old.courseGrade; });
     }
@@ -503,7 +527,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   const forums = awake.length ? await attempt('mod_forum_get_forums_by_courses', { courseids: awake.map((c) => c.id) }, 'forums') : { ok: true, value: [] };
   if (!forums.ok) awake.forEach((c) => keepAnnouncements(c, forums.transient));
   else {
-    const news = (forums.value || []).filter((f) => f.type === 'news' && f.numdiscussions !== 0 && byId.has(f.course));
+    const news = rows(forums.value).filter((f) => f.type === 'news' && f.numdiscussions !== 0 && byId.has(f.course));
     let legacyApi = false; // Moodle < 3.7 : ancienne fonction
     const results = await mapLimit(news, PARALLEL, async (f) => {
       if (!legacyApi) {
@@ -520,7 +544,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     news.forEach((f, i) => {
       if (broken.has(f.course)) return;
       const course = byId.get(f.course);
-      course.announcements = course.announcements.concat((results[i].value && results[i].value.discussions || []).map((d) => normalizeAnnouncement(d, f)));
+      course.announcements = course.announcements.concat(rows(results[i].value.discussions).map((d) => normalizeAnnouncement(d, f)));
     });
     for (const c of awake) if (!broken.has(c.id)) c.announcements.sort((a, b) => b.time - a.time);
   }
@@ -529,7 +553,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   onProgress('deadlines', 0.88);
   const events = await attempt('core_calendar_get_action_events_by_timesort', { timesortfrom: now - 7 * DAY, limitnum: 50 }, 'deadlines');
   const deadlines = events.ok
-    ? ((events.value && events.value.events) || []).map((e) => normalizeDeadline(e, now))
+    ? rows(events.value.events).map((e) => normalizeDeadline(e, now)).filter((d) => d.time)
     : events.transient && sameUser ? (prev.deadlines || []).map((d) => ({ ...d, overdue: d.time < now })) : [];
 
   // Notifications Moodle
@@ -538,7 +562,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   let notifications;
   let notificationTimes; // toutes les notifications reçues, y compris celles qui ne sont pas affichées
   if (popup.ok) {
-    const all = ((popup.value && popup.value.notifications) || []).map(normalizeNotification);
+    const all = rows(popup.value.notifications).map(normalizeNotification);
     notificationTimes = Object.fromEntries(all.map((n) => [n.id, n.time]));
     const announced = new Set();
     const courseOf = new Map();

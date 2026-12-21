@@ -79,8 +79,9 @@ function dateFormat(opts) {
   if (!f) dateFormats.set(key, f = new Intl.DateTimeFormat(locale(), opts));
   return f;
 }
-export const fmtDate = (ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => dateFormat(opts).format(ts * 1000);
-export const fmtTime = (ts) => dateFormat({ hour: '2-digit', minute: '2-digit' }).format(ts * 1000);
+/** '' si la date est illisible : Intl s'arrêterait sur une erreur, et tout l'écran avec. */
+export const fmtDate = (ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => (Number.isFinite(ts) ? dateFormat(opts).format(ts * 1000) : '');
+export const fmtTime = (ts) => fmtDate(ts, { hour: '2-digit', minute: '2-digit' });
 
 function startOfDay(ts) {
   const d = new Date(ts * 1000);
@@ -96,7 +97,7 @@ const relative = (n, unit) => relativeFormat().format(n, unit).replace(/\s*\(\d+
 
 /** « il y a 5 minutes », « hier », « 12 nov. 2026 »… */
 export function fmtRelative(ts, now = nowS()) {
-  if (!ts) return '';
+  if (!(ts > 0)) return '';
   const d = ts - now;
   const a = Math.abs(d);
   if (a < 60) return t('time.now');
