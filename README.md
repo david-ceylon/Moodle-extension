@@ -197,7 +197,7 @@ Moodle ne fournit pas de liste fiable de « ce qui a été ajouté ». À chaque
 
 À la toute première connexion, il n'y a pas de photo précédente : l'app affiche donc ce qui date de **moins de 14 jours**.
 
-Pour éviter les fausses nouveautés, un cours que Moodle n'a pas réussi à envoyer garde sa photo précédente, et une activité simplement déplacée ou une vieille annonce qui réapparaît ne sont pas signalées. Si Moodle est en panne ou si vous êtes hors ligne, les dernières données restent affichées, avec l'heure de la dernière synchronisation.
+Pour éviter les fausses nouveautés, un cours que Moodle n'a pas réussi à envoyer garde sa photo précédente, et une activité simplement déplacée ou une vieille annonce qui réapparaît ne sont pas signalées. Un cours, une note ou une activité qui disparaît puis revient n'est pas annoncé une deuxième fois ; seule exception : une activité que l'enseignant a cachée **plus de deux jours**, puis republiée. Si Moodle est en panne ou si vous êtes hors ligne, les dernières données restent affichées, avec l'heure de la dernière synchronisation.
 
 ## Structure du code
 
@@ -223,6 +223,7 @@ scripts/build-web.js       fabrique la web-app dans dist-web/
 test/
   sync.test.js             tests unitaires (npm test)
   robustness.test.js       pannes, coupures, sessions expirées, cours partiellement reçus…
+  random.test.js           scénarios tirés au hasard : rien d'oublié, de répété ni d'inventé
   format.test.js           traductions, dates, tailles, liens, recherche
   mock-moodle-server.js    faux serveur Moodle avec connexion + 2FA (code 123456)
   campus.js                grand campus inventé (66 cours, noms en hébreu, un cours de 999 fichiers)

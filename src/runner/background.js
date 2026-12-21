@@ -135,7 +135,7 @@ async function checkMoodle() {
     notify(notes);
     sentNew = items.length;
   }
-  kvSet(KV_SNAP, MS.buildSnapshot(data, prevSnap));
+  kvSet(KV_SNAP, MS.buildSnapshot(data, prevSnap, now));
   state.lastSync = now;
   state.expiredNotified = false;
   state.courses = data.courses.map(function (c) { return { id: c.id, tag: c.tag, shortname: c.shortname, fullname: c.fullname }; });

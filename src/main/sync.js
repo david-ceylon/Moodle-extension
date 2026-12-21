@@ -16,6 +16,8 @@ const DAY = 86400;
 const FIRST_SYNC_WINDOW = 14 * DAY; // à la 1re synchro, on considère « nouveau » ce qui date de moins de 14 jours
 const TEXT_MAX = 5000; // description d'une activité, texte d'une section
 const FEED_MAX = 500;
+const GONE_KEPT = 200 * DAY; // durée pendant laquelle on se souvient de ce qui a disparu (activité cachée, cours absent de la liste…)
+const REPUBLISHED = 2 * DAY; // activité cachée plus longtemps que ça : elle est annoncée de nouveau quand elle revient
 const PARALLEL = 6; // requêtes simultanées vers Moodle
 const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisation (Moodle est en panne)
 const NEWS_PER_FORUM = 15;
@@ -409,8 +411,10 @@ function isDormant(c, snapshot, now, maxAge) {
  * @param {object|null} [o.prev]      données précédentes : réutilisées pour ce qui n'a pas pu être vérifié
  * @param {object|null} [o.snapshot]  instantané précédent (pour repérer les cours en sommeil)
  * @param {number} [o.dormantMaxAge]  0 : tous les cours sont vérifiés à chaque fois
- * @returns données ; `failed` liste ce qui n'a pas pu être vérifié (panne passagère), et chaque cours indique
- *          dans `missing` les parties totalement inconnues ('C' contenu, 'A' annonces, 'G' notes)
+ * @returns données ; `failed` liste ce qui n'a pas pu être vérifié (panne passagère). Pour chaque cours, parmi
+ *          'C' (contenu), 'A' (annonces) et 'G' (notes) : `missing` = parties totalement inconnues,
+ *          `reused` = parties reprises de `prev`, à afficher mais surtout pas à comparer : la tâche de fond
+ *          d'Android a pu en voir une version plus récente depuis
  */
 async function fetchEverything(client, { onProgress = () => {}, now = Math.floor(Date.now() / 1000), prev = null, snapshot = null, dormantMaxAge = 0 } = {}) {
   const failed = [];
@@ -452,6 +456,13 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   const userid = info.userid;
   const sameUser = prev && prev.site && prev.site.user && prev.site.user.id === userid;
   const known = new Map(sameUser ? prev.courses.map((c) => [c.id, c]) : []);
+  /** Partie non reçue : on garde ce qu'on affichait si la panne est passagère, sinon elle est inconnue. */
+  const unchecked = (course, part, transient, reuse) => {
+    const before = transient && known.get(course.id);
+    if (before) reuse(before);
+    const list = before && !(before.missing || []).includes(part) ? 'reused' : 'missing';
+    course[list] = [...(course[list] || []), part];
+  };
 
   onProgress('courses', 0.05);
   const rawCourses = (await required('core_enrol_get_users_courses', { userid })) || [];
@@ -462,29 +473,21 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     let course;
     if (isDormant(c, snapshot, now, dormantMaxAge)) {
       course = before
-        ? { ...before, ...courseInfo(c), dormant: true }
+        ? { ...before, ...courseInfo(c), dormant: true, reused: ['C', 'A', 'G'].filter((part) => !(before.missing || []).includes(part)) }
         : { ...normalizeCourse(c, []), dormant: true, missing: ['C', 'A', 'G'] };
     } else {
       course = normalizeCourse(c, []);
-      const missing = [];
       const contents = await attempt('core_course_get_contents', { courseid: c.id }, `contents:${c.id}`);
       if (contents.ok) {
         course.sections = normalizeSections(contents.value);
         course.checkedAt = now;
-      } else if (contents.transient && before) {
-        course.sections = before.sections;
-        course.checkedAt = before.checkedAt;
-      } else missing.push('C');
+      } else unchecked(course, 'C', contents.transient, (old) => { course.sections = old.sections; course.checkedAt = old.checkedAt; });
 
       const grades = await attempt('gradereport_user_get_grade_items', { courseid: c.id, userid }, `grades:${c.id}`);
       if (grades.ok) {
         const report = grades.value && grades.value.usergrades && grades.value.usergrades[0];
         Object.assign(course, normalizeGrades(report && report.gradeitems));
-      } else if (grades.transient && before) {
-        course.grades = before.grades;
-        course.courseGrade = before.courseGrade;
-      } else missing.push('G');
-      if (missing.length) course.missing = missing;
+      } else unchecked(course, 'G', grades.transient, (old) => { course.grades = old.grades; course.courseGrade = old.courseGrade; });
     }
     doneCount++;
     onProgress('courses', 0.08 + 0.7 * (doneCount / rawCourses.length), { done: doneCount, total: rawCourses.length });
@@ -496,11 +499,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   onProgress('announcements', 0.8);
   const awake = courses.filter((c) => !c.dormant);
   const byId = new Map(awake.map((c) => [c.id, c]));
-  const keepAnnouncements = (course, transient) => {
-    const before = known.get(course.id);
-    if (transient && before) course.announcements = before.announcements || [];
-    else course.missing = [...(course.missing || []), 'A'];
-  };
+  const keepAnnouncements = (course, transient) => unchecked(course, 'A', transient, (old) => { course.announcements = old.announcements || []; });
   const forums = awake.length ? await attempt('mod_forum_get_forums_by_courses', { courseids: awake.map((c) => c.id) }, 'forums') : { ok: true, value: [] };
   if (!forums.ok) awake.forEach((c) => keepAnnouncements(c, forums.transient));
   else {
@@ -568,7 +567,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     deadlines,
     notifications,
     notificationTimes,
-    notificationsKnown: popup.ok || (!!sameUser && !!popup.transient),
+    notificationsKnown: popup.ok,
     failed,
   };
 }
@@ -577,59 +576,95 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
 // Comparaison avec la synchronisation précédente
 // ---------------------------------------------------------------------------
 
+/** Partie d'un cours réellement reçue de Moodle cette fois-ci (voir `missing` et `reused` dans fetchEverything). */
+const isFresh = (course, part) => !(course.missing || []).includes(part) && !(course.reused || []).includes(part);
+
 /**
  * Construit l'instantané (ce qui existe actuellement) utilisé pour la comparaison suivante.
- *   m:<module> 1 (visible) ou 0 (verrouillé) · f:<module>:<chemin> date · d:<annonce> date · g:<cours>:<note> valeur · n:<notification> date
+ *   m:<activité> cours · f:<activité>:<chemin> date · d:<annonce> cours · g:<cours>:<note> valeur · n:<notification> date
  *   C: / A: / G:<cours>  « contenu / annonces / notes déjà vus » (C: contient la date de vérification)
  *   l:<cours> date du dernier changement · o:<forum>, on : plus ancien élément visible quand la liste est pleine
+ *   gone : ce qui a disparu, clé → [valeur, date]. Une activité cachée peut être republiée, un cours peut revenir dans la
+ *          liste (inscriptions recalculées, raté de Moodle) : tout semblerait nouveau.
  * `prevSnap` : si une partie n'a pas pu être vérifiée, on garde ce qu'on savait d'elle.
  */
-function buildSnapshot(data, prevSnap = null) {
-  const incomplete = data.courses.some((c) => c.missing && c.missing.length) || data.notificationsKnown === false;
-  const snap = incomplete && prevSnap ? { ...prevSnap } : {};
-  const wasKnown = (key) => !!prevSnap && (!prevSnap.v || key in prevSnap);
-  const mark = (c, part, value) => {
-    const key = `${part}:${c.id}`;
-    if (!c.missing || !c.missing.includes(part)) snap[key] = value;
-    else if (wasKnown(key)) snap[key] = (prevSnap && prevSnap[key]) || 1;
-    else delete snap[key];
-  };
+function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000)) {
+  const before = prevSnap || {};
+  const legacy = !!prevSnap && !prevSnap.v; // instantané d'une ancienne version : tout est connu
+  const snap = { v: SNAPSHOT_VERSION };
+  const unchecked = { C: new Set(), A: new Set(), G: new Set() }; // cours dont cette partie n'a pas été vérifiée
+
   for (const c of data.courses) {
     const times = [];
-    for (const s of c.sections) {
-      for (const m of s.modules) {
-        snap[`m:${m.id}`] = m.visible ? 1 : 0;
-        times.push(m.lastModified || 0);
-        if (!m.visible) continue; // ses fichiers seront « nouveaux » quand il s'ouvrira
-        for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
+    for (const part of ['C', 'A', 'G']) {
+      const key = `${part}:${c.id}`;
+      if (isFresh(c, part)) snap[key] = part === 'C' ? c.checkedAt || 1 : 1;
+      else {
+        unchecked[part].add(c.id);
+        if (legacy || key in before) snap[key] = before[key] || 1;
       }
     }
-    const forums = new Map();
-    for (const a of c.announcements) {
-      snap[`d:${a.id}`] = a.time;
-      times.push(a.time || 0);
-      if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a.time]);
+    if (isFresh(c, 'C')) {
+      for (const s of c.sections) {
+        for (const m of s.modules) {
+          times.push(m.lastModified || 0);
+          if (!m.visible) continue; // verrouillée : elle sera annoncée quand elle s'ouvrira
+          snap[`m:${m.id}`] = c.id;
+          for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
+        }
+      }
     }
-    forums.forEach((list, id) => { if (list.length >= NEWS_PER_FORUM) snap[`o:${id}`] = Math.min(...list); else delete snap[`o:${id}`]; });
-    for (const g of c.grades) {
-      snap[`g:${c.id}:${g.id}`] = String(g.grade);
-      times.push(g.time || 0);
+    if (isFresh(c, 'A')) {
+      const forums = new Map();
+      for (const a of c.announcements) {
+        snap[`d:${a.id}`] = c.id;
+        times.push(a.time || 0);
+        if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a.time]);
+      }
+      forums.forEach((list, id) => { snap[`o:${id}`] = list.length >= NEWS_PER_FORUM ? Math.min(...list) : 0; });
     }
-    mark(c, 'C', c.checkedAt || 1);
-    mark(c, 'A', 1);
-    mark(c, 'G', 1);
-    if (!c.missing) snap[`l:${c.id}`] = latest(times);
+    if (isFresh(c, 'G')) {
+      for (const g of c.grades) {
+        snap[`g:${c.id}:${g.id}`] = String(g.grade);
+        times.push(g.time || 0);
+      }
+    }
+    const last = `l:${c.id}`;
+    if (['C', 'A', 'G'].every((part) => isFresh(c, part))) snap[last] = latest(times);
+    else if (last in before) snap[last] = before[last];
   }
-  const times = { ...(data.notificationTimes || {}) };
-  for (const n of data.notifications) times[n.id] = n.time;
-  for (const [id, time] of Object.entries(times)) snap[`n:${id}`] = time;
-  if (data.notificationsKnown !== false || wasKnown('N')) snap.N = 1;
-  if (data.notificationsKnown !== false) {
-    if (Object.keys(times).length >= NOTIFICATIONS_MAX) snap.on = Math.min(...Object.values(times)); else delete snap.on;
+
+  const popup = data.notificationsKnown !== false;
+  if (popup) {
+    const times = { ...(data.notificationTimes || {}) };
+    for (const n of data.notifications) times[n.id] = n.time;
+    for (const [id, time] of Object.entries(times)) snap[`n:${id}`] = time;
+    if (Object.keys(times).length >= NOTIFICATIONS_MAX) snap.on = Math.min(...Object.values(times));
+  } else if (before.on) snap.on = before.on;
+  if (popup || legacy || before.N) snap.N = 1;
+
+  // Ce que l'ancien instantané contenait en plus : pas vérifié cette fois-ci, ou disparu
+  const notChecked = (key) => {
+    const [kind, id] = key.split(':');
+    if (kind === 'm' || kind === 'f') return unchecked.C.has(before[`m:${id}`]) || (before[`m:${id}`] === 1 && unchecked.C.size > 0); // 1 : ancienne version, cours inconnu
+    if (kind === 'g') return unchecked.G.has(Number(id));
+    if (kind === 'd') return unchecked.A.has(before[key]);
+    if (kind === 'o') return unchecked.A.size > 0;
+    return kind === 'n' && !popup;
+  };
+  const gone = {};
+  for (const [key, entry] of Object.entries(before.gone || {})) if (!(key in snap) && now - entry[1] < GONE_KEPT) gone[key] = entry;
+  for (const key of Object.keys(before)) {
+    if (key in snap || !/^[mfdogCAGn]:/.test(key)) continue;
+    if (notChecked(key)) snap[key] = before[key];
+    else if (key[0] !== 'n') gone[key] = [before[key], now];
   }
-  snap.v = SNAPSHOT_VERSION;
+  if (Object.keys(gone).length) snap.gone = gone;
   return snap;
 }
+
+/** Même contenu → même identifiant, quel que soit l'endroit (page, tâche de fond) ou le moment de la détection. */
+const fingerprint = (files) => notificationId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
 
 /**
  * Compare la nouvelle récupération avec l'instantané précédent et renvoie les nouveaux éléments du fil.
@@ -639,36 +674,37 @@ function buildSnapshot(data, prevSnap = null) {
  * @param {number} prevSyncTime   date (s) de la synchro précédente
  */
 function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000)) {
-  const isFirst = (key) => !prevSnap || (!!prevSnap.v && !(key in prevSnap)); // instantané d'une ancienne version : tout est connu
+  const gone = (prevSnap && prevSnap.gone) || {};
+  /** Dernière valeur connue d'un élément, même s'il avait disparu (undefined : jamais vu). */
+  const known = (key) => (!prevSnap ? undefined : key in prevSnap ? prevSnap[key] : (gone[key] || [])[0]);
+  const isFirst = (key) => !prevSnap || (!!prevSnap.v && known(key) === undefined); // instantané d'une ancienne version : tout est connu
   const recent = (t) => t && t >= now - FIRST_SYNC_WINDOW;
   // Date affichée : la vraie date si elle est postérieure à la dernière synchro, sinon la date de détection.
   const when = (t, first) => (first ? Math.min(t, now) : t && t > prevSyncTime ? Math.min(t, now) : now);
-  // Même contenu → même identifiant, quel que soit l'endroit (page, tâche de fond) ou le moment de la détection
-  const fingerprint = (files) => notificationId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
   const items = [];
 
   for (const c of data.courses) {
     const firstContents = isFirst(`C:${c.id}`);
-    for (const s of c.sections) {
+    const wasAway = `C:${c.id}` in gone; // tout le cours avait disparu : ses activités n'ont pas été cachées une à une
+    for (const s of isFresh(c, 'C') ? c.sections : []) {
       for (const m of s.modules) {
         if (!m.visible) continue;
-        const moduleKnown = !firstContents && prevSnap[`m:${m.id}`];
+        const base = { courseId: c.id, sectionId: s.id, sectionName: s.name, moduleId: m.id, modname: m.modname, title: m.name, url: m.url };
+        const key = `m:${m.id}`;
+        const hiddenSince = !wasAway && gone[key] ? gone[key][1] : now;
+        const republished = now - hiddenSince >= REPUBLISHED;
+        if (!firstContents && (republished || !known(key))) {
+          items.push({ ...base, key: republished ? `${key}:${hiddenSince}` : key, type: 'new_module', files: m.files, time: when(m.lastModified) });
+          continue;
+        }
         const newFiles = [];
         const updatedFiles = [];
         for (const f of m.files) {
-          const key = `f:${m.id}:${f.path}`;
+          const before = known(`f:${m.id}:${f.path}`);
           if (firstContents) {
             if (recent(f.time)) newFiles.push(f);
-          } else if (!(key in prevSnap)) {
-            newFiles.push(f);
-          } else if (f.time > prevSnap[key]) {
-            updatedFiles.push(f);
-          }
-        }
-        const base = { courseId: c.id, sectionId: s.id, sectionName: s.name, moduleId: m.id, modname: m.modname, title: m.name, url: m.url };
-        if (!firstContents && !moduleKnown) {
-          items.push({ ...base, key: `m:${m.id}`, type: 'new_module', files: m.files, time: when(m.lastModified) });
-          continue;
+          } else if (before === undefined) newFiles.push(f);
+          else if (f.time > before) updatedFiles.push(f);
         }
         if (newFiles.length) {
           // 1re synchro : un module dont TOUS les fichiers sont récents est présenté comme « ajouté »
@@ -682,24 +718,26 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
     }
 
     const firstNews = isFirst(`A:${c.id}`);
-    for (const a of c.announcements) {
+    for (const a of isFresh(c, 'A') ? c.announcements : []) {
       // Plus ancienne que tout ce qu'on voyait : elle remonte juste parce qu'une autre a été supprimée
-      const resurfaced = !firstNews && prevSnap[`o:${a.forumId}`] && a.time < prevSnap[`o:${a.forumId}`];
-      const isNew = firstNews ? recent(a.time) : !(`d:${a.id}` in prevSnap) && !resurfaced;
+      const resurfaced = a.time < (known(`o:${a.forumId}`) || 0);
+      const isNew = firstNews ? recent(a.time) : known(`d:${a.id}`) === undefined && !resurfaced;
       if (isNew) items.push({ key: `d:${a.id}`, type: 'announcement', courseId: c.id, announcementId: a.id, title: a.subject, text: cut(a.message, 400), author: a.author, time: when(a.time, firstNews) });
     }
 
     const firstGrades = isFirst(`G:${c.id}`);
-    for (const g of c.grades) {
+    for (const g of isFresh(c, 'G') ? c.grades : []) {
       const key = `g:${c.id}:${g.id}`;
+      const before = known(key);
       // oneLine : les anciens instantanés contenaient la note avec son HTML
-      const isNew = firstGrades ? recent(g.time) : !(key in prevSnap) || oneLine(prevSnap[key]) !== String(g.grade);
-      if (isNew) items.push({ key: `${key}:${g.grade}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, time: when(g.time, firstGrades) });
+      const isNew = firstGrades ? recent(g.time) : before === undefined || oneLine(before) !== String(g.grade);
+      // La date : une note corrigée puis remise à sa première valeur est encore une nouveauté
+      if (isNew) items.push({ key: `${key}:${g.grade}@${g.time}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, time: when(g.time, firstGrades) });
     }
   }
 
   const firstNotifications = isFirst('N');
-  for (const n of data.notifications) {
+  for (const n of data.notificationsKnown === false ? [] : data.notifications) {
     // Plus ancienne que ce qu'on voyait (ou ignorée par les anciennes versions de l'appli) : déjà passée
     const old = !firstNotifications && (prevSnap.on ? n.time < prevSnap.on : !prevSnap.v && n.time <= prevSyncTime);
     const isNew = firstNotifications ? recent(n.time) : !(`n:${n.id}` in prevSnap) && !old;
@@ -740,7 +778,7 @@ function applySync(data, before, now = Math.floor(Date.now() / 1000)) {
   if (prevSnap && !prevSnap.v) feed = feed.map(upgradeFeedItem);
   const seen = new Set(feed.map((i) => i.id));
   const newItems = diff(data, prevSnap, prevSnap ? old.lastSync || 0 : 0, now).filter((i) => !seen.has(i.id));
-  return { data, snapshot: buildSnapshot(data, prevSnap), feed: mergeFeed(feed, newItems), lastSync: now, newItems, first: !prevSnap, otherUser };
+  return { data, snapshot: buildSnapshot(data, prevSnap, now), feed: mergeFeed(feed, newItems), lastSync: now, newItems, first: !prevSnap, otherUser };
 }
 
 // ---------------------------------------------------------------------------

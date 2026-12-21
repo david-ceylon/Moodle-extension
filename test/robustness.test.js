@@ -182,6 +182,69 @@ test('activité verrouillée : annoncée le jour où elle s\'ouvre, avec ses fic
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
 });
 
+// Le carnet de notes est souvent fermé aux étudiants : la vérification n'est alors jamais « complète »
+for (const gradesRefused of [false, true]) {
+  test(`activité cachée puis republiée par l'enseignant${gradesRefused ? ' (notes refusées)' : ''}`, async () => {
+    const m = fakeMoodle();
+    if (gradesRefused) m.fail = (fn) => (fn.startsWith('gradereport') ? 'nopermissions' : null);
+    const store = {};
+    await sync(m, store, NOW);
+    const list = m.contents[1][0].modules;
+    const folder = { id: 1700, name: 'TD', modname: 'folder', contents: [file('td1.pdf', NOW + 60)] };
+    list.push(folder);
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), ['new_module:TD']);
+
+    // Simple retouche : toute la section disparaît une heure, puis revient avec un fichier de plus
+    m.contents[1][0].modules = [];
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
+    m.contents[1][0].modules = list;
+    folder.contents.push(file('td2.pdf', NOW + 3 * HOUR));
+    const r = await sync(m, store, NOW + 3 * HOUR);
+    assert.deepStrictEqual(titles(r), ['new_files:TD']);
+    assert.deepStrictEqual(r.newItems[0].files.map((f) => f.name), ['td2.pdf']);
+
+    // Publiée trop tôt, cachée, puis republiée une semaine après : c'est de nouveau une nouveauté
+    folder.uservisible = false;
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 4 * HOUR)), []);
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 5 * DAY)), []);
+    folder.uservisible = true;
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 8 * DAY)), ['new_module:TD']);
+    assert.strictEqual(store.feed[0].title, 'TD', 'en haut du fil');
+    assert.strictEqual(store.feed[0].read, false);
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 9 * DAY)), []);
+  });
+}
+
+test('cours, forum ou note qui disparaît puis revient : seul ce qui a changé entre-temps est annoncé', async () => {
+  const m = fakeMoodle();
+  m.discussions[10] = [{ discussion: 1, subject: 'Ancienne', message: '', created: NOW - 50 * DAY }];
+  m.grades[1] = [{ id: 1, itemname: 'TP', itemtype: 'mod', graderaw: 15, gradeformatted: '15', grademax: 20, gradedategraded: NOW - 50 * DAY }];
+  const store = {};
+  assert.deepStrictEqual(titles(await sync(m, store, NOW)), []);
+  const { courses, forums, grades } = m;
+  m.courses = courses.slice(1);
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + DAY)), []);
+  m.contents[1][0].modules.push(resource(1800, 'Publié pendant l’absence', NOW + 5 * DAY));
+  m.courses = courses;
+  m.fail = (fn, a) => (fn === 'core_course_get_contents' && a.courseid === 1 ? 'network' : null);
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 60 * DAY)), [], 'le cours revient, mais son contenu n’a pas pu être lu');
+  m.fail = () => null;
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 63 * DAY)), ['new_module:Publié pendant l’absence']);
+
+  m.forums = [];
+  m.grades = { 1: [], 2: [] };
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 64 * DAY)), []);
+  m.forums = forums;
+  m.grades = grades;
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 90 * DAY)), []);
+  grades[1][0].gradeformatted = '17';
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 91 * DAY)), ['grade:TP']);
+  grades[1][0] = { ...grades[1][0], gradeformatted: '15', gradedategraded: NOW + 92 * DAY };
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 92 * DAY)), ['grade:TP']);
+  grades[1][0] = { ...grades[1][0], gradeformatted: '17', gradedategraded: NOW + 93 * DAY };
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 93 * DAY)), ['grade:TP'], 'corrigée, puis remise à sa première valeur');
+});
+
 test('mise à jour de l\'appli : l\'ancien instantané ne déclenche aucune avalanche', async () => {
   const m = fakeMoodle();
   m.grades[1] = [{ id: 1, itemname: 'TP', itemtype: 'mod', graderaw: 92, gradeformatted: '<i class="icon fa fa-check" title="Réussi"></i>92', grademax: 100, gradedategraded: NOW - 90 * DAY }];
