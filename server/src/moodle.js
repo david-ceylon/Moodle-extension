@@ -96,7 +96,7 @@ class MoodleService {
     if (this.outageAt) return `Moodle is not answering right now: this answer uses the data fetched on ${this.when(this.cache.at / 1000).local}.`;
     const data = this.cache && this.cache.data;
     if (!data || !data.failed.length) return null;
-    const names = { contents: 'course contents', grades: 'grades', forum: 'announcements', forums: 'announcements', deadlines: 'deadlines', notifications: 'notifications' };
+    const names = { contents: 'course contents', assignments: 'files attached to assignments', grades: 'grades', forum: 'announcements', forums: 'announcements', deadlines: 'deadlines', notifications: 'notifications' };
     const parts = [...new Set(data.failed.map((part) => {
       const [kind, id] = part.split(':');
       const course = kind !== 'forum' && data.courses.find((c) => c.id === Number(id));
@@ -430,7 +430,7 @@ class MoodleService {
       if (!found.length) throw new UserError(`No section of "${c.title}" matches "${section}". Sections: ${cut(sections.map((s) => s.name).join('; '), 3000)}.`);
       sections = found;
     }
-    const missing = c.missing || [];
+    const missing = (c.missing || []).filter((k) => k !== 'D'); // D: files attached to assignments, which some sites don't give
     const info = {
       ...this.courseRef(c),
       full_name: c.fullname !== c.title ? c.fullname : undefined,

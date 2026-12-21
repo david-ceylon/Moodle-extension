@@ -132,6 +132,25 @@ test('texts and links written by the teachers are available', async () => {
   assert.ok(!JSON.stringify([c, a, found]).includes('SECRET'));
 });
 
+test('assignments: files and instructions given by the teacher', async () => {
+  const { service, campus, down } = setup({ cacheSeconds: 0 });
+  const homework = async () => (await service.course(300)).sections[2].activities[0];
+  const before = await homework();
+  assert.strictEqual(before.description, 'להגיש קובץ PDF אחד. קריטריונים');
+  assert.deepStrictEqual(before.links, [{ text: 'קריטריונים', url: 'https://exemple.test/bareme' }]);
+  assert.deepStrictEqual(before.files.map((f) => f.name), ['נוסח המטלה — énoncé.pdf']);
+  assert.ok((await service.search('נוסח המטלה בוטניקה')).results.some((r) => r.kind === 'file'));
+
+  const [first] = campus.contents[300][2].modules[0].statement;
+  campus.contents[300][2].modules[0].statement.push({ ...first, filename: 'annexe.pdf', timecreated: undefined, timemodified: NOW - 60 }); // Moodle gives no creation date here
+  const news = await service.whatsNew({ since: NOW - DAY, course: 300, types: ['files'] });
+  assert.deepStrictEqual([news.items[0].type, news.items[0].activity.type, news.items[0].new_files.map((f) => f.name)], ['files_added', 'assign', ['annexe.pdf']]);
+
+  down.match = (fn) => fn === 'mod_assign_get_assignments';
+  assert.strictEqual((await homework()).files.length, 2, 'kept while Moodle does not answer');
+  assert.match(service.warning(), /did not answer for: files attached to assignments\./);
+});
+
 test('search: the name of the course may be part of the query', async () => {
   const { service } = setup();
   const r = await service.search('volcanologie "corrigé" 7');

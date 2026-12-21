@@ -21,6 +21,8 @@ const REPUBLISHED = 2 * DAY; // activité cachée plus longtemps que ça : elle 
 const PARALLEL = 6; // requêtes simultanées vers Moodle
 const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisation (Moodle est en panne)
 const NEWS_PER_FORUM = 15;
+const EVENTS_PER_PAGE = 50; // maximum accepté par Moodle
+const EVENTS_MAX = 200;
 const NOTIFICATIONS_MAX = 40;
 const SNAPSHOT_VERSION = 2;
 const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']); // pas des activités (les textes « label » sont rangés à part, voir normalizeLabels)
@@ -227,6 +229,16 @@ function normalizeModule(m) {
   return Object.assign(out, extras(m.description));
 }
 
+const homeworkOf = (course) => course.sections.flatMap((s) => s.modules).filter((m) => m.modname === 'assign' && m.visible);
+
+/** Devoir : ajoute l'énoncé joint et les consignes, que Moodle ne donne pas avec le contenu du cours (`a` : mod_assign_get_assignments). */
+function completeAssignment(m, a) {
+  const files = rows(a.introattachments).map((f) => normalizeFile({ ...f, type: 'file' })).filter((f) => !m.files.some((x) => x.path === f.path));
+  m.files = m.files.concat(files);
+  m.lastModified = latest([m.lastModified, ...files.map((f) => f.time)]);
+  if (!m.description && !m.links && !m.images) Object.assign(m, { description: cut(stripHtml(a.intro), TEXT_MAX) }, extras(a.intro));
+}
+
 /** Moodle 4.5+ : une « sous-section » est renvoyée à part, à la fin → on la remet juste après sa section mère. */
 function orderSections(list) {
   const children = new Map(list.filter((s) => s.component === 'mod_subsection').map((s) => [s.id, s]));
@@ -352,7 +364,7 @@ function normalizeGrades(items) {
 }
 
 function normalizeAnnouncement(d, forum) {
-  const attachments = rows(d.attachments).map((a) => ({ name: plain(a.filename) || fileNameFromUrl(a.fileurl) || '—', url: ClientLib.stripToken(a.fileurl), size: num(a.filesize), mimetype: plain(a.mimetype) }));
+  const attachments = rows(d.attachments).map((a) => ({ name: plain(a.filename) || fileNameFromUrl(a.fileurl) || '—', url: ClientLib.stripToken(a.fileurl), size: num(a.filesize), mimetype: plain(a.mimetype), time: num(a.timemodified) }));
   for (const img of extractImages(d.message)) if (!attachments.some((a) => a.url === img.url || a.name === img.name)) attachments.push(img);
   return {
     id: d.discussion || d.id,
@@ -365,6 +377,7 @@ function normalizeAnnouncement(d, forum) {
     authorPicture: ClientLib.stripToken(d.userpictureurl) || null,
     // Une annonce peut être programmée : elle compte à partir du moment où elle devient visible
     time: latest([num(d.created), num(d.timestart)]) || num(d.timemodified) || num(d.modified),
+    ...(d.pinned ? { pinned: true } : {}),
     attachments,
   };
 }
@@ -399,6 +412,7 @@ function normalizeNotification(n) {
     url: n.contexturl ? decodeEntities(n.contexturl) : null,
     time: num(n.timecreated),
     component: n.component,
+    read: !!n.read, // déjà lue sur le site de Moodle
   };
 }
 
@@ -429,7 +443,7 @@ function isDormant(c, snapshot, now, maxAge) {
  * @param {object|null} [o.snapshot]  instantané précédent (pour repérer les cours en sommeil)
  * @param {number} [o.dormantMaxAge]  0 : tous les cours sont vérifiés à chaque fois
  * @returns données ; `failed` liste ce qui n'a pas pu être vérifié (panne passagère). Pour chaque cours, parmi
- *          'C' (contenu), 'A' (annonces) et 'G' (notes) : `missing` = parties totalement inconnues,
+ *          'C' (contenu), 'A' (annonces), 'G' (notes) et 'D' (énoncés des devoirs) : `missing` = parties totalement inconnues,
  *          `reused` = parties reprises de `prev`, à afficher mais surtout pas à comparer : la tâche de fond
  *          d'Android a pu en voir une version plus récente depuis
  */
@@ -489,7 +503,13 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   };
 
   onProgress('courses', 0.05);
-  const rawCourses = rows(await required('core_enrol_get_users_courses', { userid })).filter((c) => c.id);
+  // Depuis Moodle 3.7, on peut éviter que le serveur compte les inscrits de chaque cours (plusieurs secondes parfois)
+  const light = num(info.version) >= 2019052000 ? { returnusercount: 0 } : {};
+  const listCourses = (options) => required('core_enrol_get_users_courses', { userid, ...options });
+  const rawCourses = rows(await listCourses(light).catch((e) => {
+    if (e.code !== 'invalidparameter') throw e;
+    return listCourses({});
+  })).filter((c) => c.id);
 
   let doneCount = 0;
   const courses = await mapLimit(rawCourses, PARALLEL, async (c) => {
@@ -549,12 +569,38 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     for (const c of awake) if (!broken.has(c.id)) c.announcements.sort((a, b) => b.time - a.time);
   }
 
-  // Échéances (devoirs, quiz…)
+  // Devoirs : énoncés joints et consignes
+  onProgress('announcements', 0.86);
+  const withHomework = awake.filter((c) => isFresh(c, 'C') && homeworkOf(c).length);
+  const homework = withHomework.length ? await attempt('mod_assign_get_assignments', { courseids: withHomework.map((c) => c.id) }, 'assignments') : { ok: true, value: {} };
+  const details = new Map(); // par numéro d'activité
+  if (homework.ok) for (const c of rows(homework.value.courses)) for (const a of rows(c.assignments)) details.set(a.cmid, a);
+  for (const c of withHomework) {
+    if (homework.ok) for (const m of homeworkOf(c).filter((x) => details.has(x.id))) completeAssignment(m, details.get(m.id));
+    else unchecked(c, 'D', homework.transient, (old) => {
+      const before = new Map(homeworkOf(old).map((m) => [m.id, m]));
+      for (const m of homeworkOf(c).filter((x) => before.has(x.id))) {
+        const { files, description } = before.get(m.id);
+        Object.assign(m, { ...before.get(m.id), ...m, files, description: m.description || description });
+      }
+    });
+  }
+
+  // Échéances (devoirs, quiz…) : Moodle les donne par paquets, les plus proches d'abord
   onProgress('deadlines', 0.88);
-  const events = await attempt('core_calendar_get_action_events_by_timesort', { timesortfrom: now - 7 * DAY, limitnum: 50 }, 'deadlines');
-  const deadlines = events.ok
-    ? rows(events.value.events).map((e) => normalizeDeadline(e, now)).filter((d) => d.time)
-    : events.transient && sameUser ? (prev.deadlines || []).map((d) => ({ ...d, overdue: d.time < now })) : [];
+  const events = new Map();
+  let page;
+  let after = 0;
+  do {
+    page = await attempt('core_calendar_get_action_events_by_timesort', { timesortfrom: now - 7 * DAY, limitnum: EVENTS_PER_PAGE, ...(after ? { aftereventid: after } : {}) }, 'deadlines');
+    const list = page.ok ? rows(page.value.events) : [];
+    const count = events.size;
+    for (const e of list) events.set(e.id, e);
+    after = list.length === EVENTS_PER_PAGE && events.size > count && events.size < EVENTS_MAX ? list[list.length - 1].id : 0;
+  } while (after);
+  const deadlines = page.transient && sameUser && prev.deadlines
+    ? prev.deadlines.map((d) => ({ ...d, overdue: d.time < now }))
+    : [...events.values()].map((e) => normalizeDeadline(e, now)).filter((d) => d.time);
 
   // Notifications Moodle
   onProgress('notifications', 0.94);
@@ -601,12 +647,17 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
 // ---------------------------------------------------------------------------
 
 /** Partie d'un cours réellement reçue de Moodle cette fois-ci (voir `missing` et `reused` dans fetchEverything). */
-const isFresh = (course, part) => !(course.missing || []).includes(part) && !(course.reused || []).includes(part);
+function isFresh(course, part) {
+  if (part === 'D' && !isFresh(course, 'C')) return false; // les devoirs font partie du contenu
+  return !(course.missing || []).includes(part) && !(course.reused || []).includes(part);
+}
+/** Les fichiers d'une activité ont-ils été reçus ? Ceux des devoirs sont demandés à part. */
+const hasFreshFiles = (course, m) => m.modname !== 'assign' || isFresh(course, 'D');
 
 /**
  * Construit l'instantané (ce qui existe actuellement) utilisé pour la comparaison suivante.
  *   m:<activité> cours · f:<activité>:<chemin> date · d:<annonce> cours · g:<cours>:<note> valeur · n:<notification> date
- *   C: / A: / G:<cours>  « contenu / annonces / notes déjà vus » (C: contient la date de vérification)
+ *   C: / A: / G: / D:<cours>  « contenu / annonces / notes / énoncés des devoirs déjà vus » (C: contient la date de vérification)
  *   l:<cours> date du dernier changement · o:<forum>, on : plus ancien élément visible quand la liste est pleine
  *   gone : ce qui a disparu, clé → [valeur, date]. Une activité cachée peut être republiée, un cours peut revenir dans la
  *          liste (inscriptions recalculées, raté de Moodle) : tout semblerait nouveau.
@@ -614,18 +665,19 @@ const isFresh = (course, part) => !(course.missing || []).includes(part) && !(co
  */
 function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000)) {
   const before = prevSnap || {};
-  const legacy = !!prevSnap && !prevSnap.v; // instantané d'une ancienne version : tout est connu
+  const legacy = !!prevSnap && !prevSnap.v; // instantané d'une ancienne version : tout est connu, sauf les énoncés des devoirs
   const snap = { v: SNAPSHOT_VERSION };
-  const unchecked = { C: new Set(), A: new Set(), G: new Set() }; // cours dont cette partie n'a pas été vérifiée
+  const unchecked = { C: new Set(), A: new Set(), G: new Set(), D: new Set() }; // cours dont cette partie n'a pas été vérifiée
+  const filesUnchecked = new Set(); // activités dont les fichiers n'ont pas été vérifiés
 
   for (const c of data.courses) {
     const times = [];
-    for (const part of ['C', 'A', 'G']) {
+    for (const part of ['C', 'A', 'G', 'D']) {
       const key = `${part}:${c.id}`;
       if (isFresh(c, part)) snap[key] = part === 'C' ? c.checkedAt || 1 : 1;
       else {
         unchecked[part].add(c.id);
-        if (legacy || key in before) snap[key] = before[key] || 1;
+        if (key in before || (legacy && part !== 'D')) snap[key] = before[key] || 1;
       }
     }
     if (isFresh(c, 'C')) {
@@ -634,7 +686,8 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
           times.push(m.lastModified || 0);
           if (!m.visible) continue; // verrouillée : elle sera annoncée quand elle s'ouvrira
           snap[`m:${m.id}`] = c.id;
-          for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
+          if (hasFreshFiles(c, m)) for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
+          else filesUnchecked.add(m.id);
         }
       }
     }
@@ -643,9 +696,13 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
       for (const a of c.announcements) {
         snap[`d:${a.id}`] = c.id;
         times.push(a.time || 0);
-        if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a.time]);
+        if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a]);
       }
-      forums.forEach((list, id) => { snap[`o:${id}`] = list.length >= NEWS_PER_FORUM ? Math.min(...list) : 0; });
+      // Une annonce épinglée reste en tête, si ancienne soit-elle : elle ne dit rien de ce que la liste laisse de côté
+      forums.forEach((list, id) => {
+        const times = list.filter((a) => !a.pinned).map((a) => a.time);
+        snap[`o:${id}`] = list.length >= NEWS_PER_FORUM && times.length ? Math.min(...times) : 0;
+      });
     }
     if (isFresh(c, 'G')) {
       for (const g of c.grades) {
@@ -670,6 +727,7 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
   // Ce que l'ancien instantané contenait en plus : pas vérifié cette fois-ci, ou disparu
   const notChecked = (key) => {
     const [kind, id] = key.split(':');
+    if (kind === 'f' && filesUnchecked.has(Number(id))) return true;
     if (kind === 'm' || kind === 'f') return unchecked.C.has(before[`m:${id}`]) || (before[`m:${id}`] === 1 && unchecked.C.size > 0); // 1 : ancienne version, cours inconnu
     if (kind === 'g') return unchecked.G.has(Number(id));
     if (kind === 'd') return unchecked.A.has(before[key]);
@@ -679,7 +737,7 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
   const gone = {};
   for (const [key, entry] of Object.entries(before.gone || {})) if (!(key in snap) && now - entry[1] < GONE_KEPT) gone[key] = entry;
   for (const key of Object.keys(before)) {
-    if (key in snap || !/^[mfdogCAGn]:/.test(key)) continue;
+    if (key in snap || !/^[mfdogCAGDn]:/.test(key)) continue;
     if (notChecked(key)) snap[key] = before[key];
     else if (key[0] !== 'n') gone[key] = [before[key], now];
   }
@@ -721,14 +779,17 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
           items.push({ ...base, key: republished ? `${key}:${hiddenSince}` : key, type: 'new_module', files: m.files, time: when(m.lastModified) });
           continue;
         }
+        if (!hasFreshFiles(c, m)) continue;
         const newFiles = [];
         const updatedFiles = [];
         for (const f of m.files) {
           const before = known(`f:${m.id}:${f.path}`);
           if (firstContents) {
             if (recent(f.time)) newFiles.push(f);
-          } else if (before === undefined) newFiles.push(f);
-          else if (f.time > before) updatedFiles.push(f);
+          } else if (before === undefined) {
+            // Énoncé d'un devoir jamais regardé jusqu'ici (ancienne version de l'appli) : il n'est pas forcément nouveau
+            if (m.modname !== 'assign' || known(`D:${c.id}`)) newFiles.push(f);
+          } else if (f.time > before) updatedFiles.push(f);
         }
         if (newFiles.length) {
           // 1re synchro : un module dont TOUS les fichiers sont récents est présenté comme « ajouté »
@@ -765,10 +826,10 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
     // Plus ancienne que ce qu'on voyait (ou ignorée par les anciennes versions de l'appli) : déjà passée
     const old = !firstNotifications && (prevSnap.on ? n.time < prevSnap.on : !prevSnap.v && n.time <= prevSyncTime);
     const isNew = firstNotifications ? recent(n.time) : !(`n:${n.id}` in prevSnap) && !old;
-    if (isNew) items.push({ key: `n:${n.id}`, type: 'notification', courseId: n.courseId || undefined, title: n.subject, text: n.text, url: n.url, time: when(n.time, firstNotifications) });
+    if (isNew) items.push({ key: `n:${n.id}`, type: 'notification', courseId: n.courseId || undefined, title: n.subject, text: n.text, url: n.url, read: n.read, time: when(n.time, firstNotifications) });
   }
 
-  return items.map((it) => ({ ...it, id: it.key, read: false, detectedAt: now }));
+  return items.map((it) => ({ ...it, id: it.key, read: !!it.read, detectedAt: now }));
 }
 
 /** Fusionne les nouveaux éléments dans le fil existant (sans doublons, triés, limité en taille). */
@@ -852,6 +913,7 @@ const tx = (lang) => NT[lang] || NT.fr;
 function filterForNotification(items, settings) {
   const s = { ...DEFAULT_NOTIFY, ...(settings || {}) };
   return items.filter((i) => {
+    if (i.read) return false; // notification déjà lue sur le site de Moodle
     if (i.type === 'announcement') return s.notifyAnnouncements;
     if (i.type === 'grade') return s.notifyGrades;
     return s.notifyContent; // fichiers, dossiers, activités, notifications Moodle

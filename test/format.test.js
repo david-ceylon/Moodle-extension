@@ -123,7 +123,7 @@ test('sens d’écriture et recherche : hébreu, accents, guillemets', async () 
 });
 
 test('liens d’un texte : à leur place, sans confondre les mots', async () => {
-  const { linkify, richText, prettyUrl } = await load();
+  const { linkify, richText, prettyUrl, fileNameOf } = await load();
   const url = 'https://exemple.test/a';
   assert.deepStrictEqual(linkify('Voici le plan (ici).', [{ url, text: 'ici' }]), { parts: ['Voici le plan (', { url, text: 'ici' }, ').'], rest: [] });
   assert.deepStrictEqual(linkify('Rien', [{ url, text: 'Plan' }]), { parts: ['Rien'], rest: [{ url, text: 'Plan' }] });
@@ -135,5 +135,6 @@ test('liens d’un texte : à leur place, sans confondre les mots', async () => 
   assert.deepStrictEqual(paragraphs.map((p) => p.dir), ['rtl', 'ltr', 'ltr']);
   assert.strictEqual(prettyUrl('https://www.exemple.test/%D7%90?x=1'), 'exemple.test/א?x=1');
   assert.strictEqual(prettyUrl('mailto:a@exemple.test'), 'a@exemple.test');
+  assert.strictEqual(fileNameOf('https://m.test/pluginfile.php/1/a/Pourquoi%20%3F%20%231.pdf?forcedownload=1'), 'Pourquoi ? #1.pdf');
   assert.strictEqual(prettyUrl('pas une adresse'), 'pas une adresse');
 });

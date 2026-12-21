@@ -7,6 +7,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const assert = require('assert');
 const { _electron: electron } = require('playwright');
 const mock = require('./mock-moodle-server');
 
@@ -112,6 +113,15 @@ const mock = require('./mock-moodle-server');
     console.log('📁 userData :', files.join(', '));
     const store = JSON.parse(fs.readFileSync(path.join(userData, 'moodle-plus.json'), 'utf8'));
     console.log('🔐 jeton stocké chiffré :', store.token?.enc, '— valeur en clair absente :', !JSON.stringify(store).includes(server.TOKEN));
+
+    // Oublier cet appareil : données, jeton et fichiers ouverts sont effacés
+    await win.evaluate(() => { window.confirm = () => true; });
+    await win.click('.modal button:has-text("Oublier cet appareil")');
+    await win.waitForSelector('.login-card');
+    const left = JSON.parse(fs.readFileSync(path.join(userData, 'moodle-plus.json'), 'utf8'));
+    assert.ok(!fs.existsSync(path.join(userData, 'fichiers')), 'les fichiers ouverts sont encore là');
+    assert.deepStrictEqual(['token', 'account', 'data', 'snapshot', 'feed'].filter((k) => k in left), []);
+    console.log('🧹 appareil oublié : données et fichiers effacés');
   } catch (e) {
     console.error('❌', e);
     process.exitCode = 1;

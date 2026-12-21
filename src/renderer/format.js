@@ -79,8 +79,8 @@ function dateFormat(opts) {
   if (!f) dateFormats.set(key, f = new Intl.DateTimeFormat(locale(), opts));
   return f;
 }
-/** '' si la date est illisible : Intl s'arrêterait sur une erreur, et tout l'écran avec. */
-export const fmtDate = (ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => (Number.isFinite(ts) ? dateFormat(opts).format(ts * 1000) : '');
+/** '' si la date est impossible : Intl s'arrêterait sur une erreur, et tout l'écran avec. */
+export const fmtDate = (ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => (Math.abs(ts) <= 8.64e12 ? dateFormat(opts).format(ts * 1000) : '');
 export const fmtTime = (ts) => fmtDate(ts, { hour: '2-digit', minute: '2-digit' });
 
 function startOfDay(ts) {
@@ -175,6 +175,12 @@ export function prettyUrl(url) {
   } catch {
     return String(url || '');
   }
+}
+
+/** Nom d'un fichier d'après son adresse : « …/pluginfile.php/1/a/TD%201.pdf?forcedownload=1 » → « TD 1.pdf ». */
+export function fileNameOf(url) {
+  const last = new URL(url).pathname.split('/').pop();
+  try { return decodeURIComponent(last); } catch { return last; }
 }
 
 const isWord = (ch) => !!ch && /[\p{L}\p{N}]/u.test(ch);

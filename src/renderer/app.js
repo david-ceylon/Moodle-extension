@@ -3,7 +3,7 @@ import { html, render, useState, useEffect, useLayoutEffect, useMemo, useRef, us
 import { t, setLang, getLang, langInfo, LANGS } from './i18n.js';
 import {
   nowS, courseName, courseTag, courseCode, courseActivity, extOf, subfolder, fmtSize, fmtPercent, compareText, fmtDate, fmtTime, dayDiff,
-  fmtRelative, dayLabel, at, countdown, initials, isolate, normalize, textDir, prettyUrl, richText, preview,
+  fmtRelative, dayLabel, at, countdown, initials, isolate, normalize, textDir, prettyUrl, fileNameOf, richText, preview,
 } from './format.js';
 
 const api = window.moodle;
@@ -184,9 +184,9 @@ function FileIcon({ f, small }) {
     ${isLink(f) ? html`<${Icon} name="link" cls="sm" />` : ext ? ext.slice(0, 4).toUpperCase() : html`<${Icon} name="file" cls="sm" />`}</div>`;
 }
 
-/** Petites informations séparées par « · » ; chacune garde son sens de lecture. */
+/** Petites informations séparées par « · » ; chacune garde son sens de lecture. Si c'est « un nom : une valeur », chaque morceau est déjà isolé. */
 function Meta({ items }) {
-  return items.filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}<bdi>${x}</bdi>`);
+  return items.filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}${typeof x === 'string' ? html`<bdi>${x}</bdi>` : x}`);
 }
 
 function FileRow({ f, ctx, isNew, onUse }) {
@@ -761,8 +761,8 @@ function DeadlinesView({ ctx, state }) {
 // ===========================================================================
 function CoursesView({ ctx, state, counts }) {
   const [q, setQ] = useKept('courses:q', '');
-  const words = normalize(q);
-  const courses = ctx.courses.filter((c) => !words || normalize(`${c.fullname} ${c.shortname}`).includes(words));
+  const words = normalize(q).split(' ');
+  const courses = ctx.courses.filter((c) => { const name = normalize(`${c.fullname} ${c.shortname}`); return words.every((w) => name.includes(w)); });
   return html`
     <div class="content-inner">
       <div class="toolbar filters"><input class="input" type="search" placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
@@ -832,7 +832,7 @@ function ModuleRow({ m, ctx, counts, kept: name }) {
               file && fmtSize(file.size),
               m.modname === 'folder' && t('courses.files', m.files.length),
               link && prettyUrl(link).split(/[/?]/)[0],
-              ...m.dates.map((d) => `${isolate(d.label)} : ${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}`),
+              ...m.dates.map((d) => html`<span style=${{ display: 'inline-block' }}><bdi>${d.label}</bdi> : <bdi>${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}</bdi></span>`),
             ]} />
           </div>
         </div>
@@ -1534,7 +1534,7 @@ function App() {
     openLink: (url) => {
       let ours = false;
       try { ours = new URL(url).host === new URL(state.account.siteUrl).host; } catch { /* adresse incomplète : refusée plus loin */ }
-      if (ours && /\/pluginfile\.php\//.test(url)) return ctx.openFile({ url, name: prettyUrl(url).split('?')[0].split('/').pop() });
+      if (ours && /\/pluginfile\.php\//.test(url)) return ctx.openFile({ url, name: fileNameOf(url) });
       return attempt(() => (ours ? api.openInMoodle(url) : api.openExternal(url)));
     },
     saveFile: async (f) => { if (await attempt(() => api.saveFile({ url: f.url, name: f.name }))) toast(t('toast.saved')); },

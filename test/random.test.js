@@ -49,6 +49,7 @@ async function scenario(seed, { lateData }) {
     Object.assign(m, { name: `M${m.id}`, url: `https://m.test/mod/${m.modname}/view.php?id=${m.id}` });
     if (m.modname === 'resource') m.contents = [newFile(time)];
     if (m.modname === 'folder') m.contents = Array.from({ length: int(4) }, () => newFile(time));
+    if (m.modname === 'assign') m.statement = Array.from({ length: int(3) }, () => newFile(time)); // énoncés joints : demandés à part (mod_assign_get_assignments)
     return m;
   };
   const newGrade = (time) => ({ id: id(), itemname: 'Note', itemtype: 'mod', graderaw: 1, gradeformatted: String(id()), gradedategraded: time });
@@ -68,6 +69,7 @@ async function scenario(seed, { lateData }) {
     core_webservice_get_site_info: () => ({ userid: 7, siteurl: 'https://m.test' }),
     core_enrol_get_users_courses: () => courses,
     core_course_get_contents: (a) => contents[a.courseid],
+    mod_assign_get_assignments: (a) => ({ courses: a.courseids.map((id) => ({ id, assignments: contents[id].flatMap((s) => s.modules).filter((m) => m.statement && m.uservisible).map((m) => ({ cmid: m.id, intro: '', introattachments: m.statement })) })) }),
     gradereport_user_get_grade_items: (a) => ({ usergrades: [{ gradeitems: grades[a.courseid] }] }),
     mod_forum_get_forums_by_courses: (a) => forums.filter((f) => a.courseids.includes(f.course)),
     mod_forum_get_forum_discussions: (a) => ({ discussions: newest(posts[a.forumid], 'created', a.perpage) }),
@@ -112,29 +114,31 @@ async function scenario(seed, { lateData }) {
 
   const hiddenOnce = new Set(); // activités que l'enseignant a verrouillées ou cachées
   const hidden = [];
+  const filesOf = (m) => m.statement || (m.modname === 'folder' ? m.contents : null); // là où un enseignant ajoute des fichiers
+  const late = new Set(); // énoncés d'un nouveau devoir : signalés avec lui, ou juste après si Moodle ne les a pas donnés tout de suite
   const change = (c, time) => {
     const modules = contents[c.id].flatMap((section) => section.modules.map((m) => ({ section, m })));
     const forum = forums.find((f) => f.course === c.id);
-    const folder = pick(modules.filter(({ m }) => m.modname === 'folder' && m.uservisible))?.m;
+    const folder = pick(modules.filter(({ m }) => filesOf(m) && m.uservisible))?.m;
     const any = pick(modules);
     const remove = (list) => (list.length ? list.splice(int(list.length), 1)[0] : null);
     const changes = [
-      () => { const m = newModule(time); pick(contents[c.id]).modules.push(m); if (m.modname !== 'label') expected.set(`m:${m.id}`, { course: c.id }); },
-      () => { if (!folder) return; const f = newFile(time); folder.contents.push(f); expected.set(`f:${f.filename}@${time}`, { course: c.id, module: folder.id }); },
-      () => { const f = folder && pick(folder.contents); if (!f) return; forget((k) => k.startsWith(`f:${f.filename}@`)); f.timemodified = time; expected.set(`f:${f.filename}@${time}`, { course: c.id, module: folder.id }); },
-      () => { const f = folder && remove(folder.contents); if (f) forget((k) => k.startsWith(`f:${f.filename}@`)); },
+      () => { const m = newModule(time); pick(contents[c.id]).modules.push(m); if (m.modname !== 'label') expected.set(`m:${m.id}`, { course: c.id }); for (const f of m.statement || []) late.add(`f:${f.filename}@${f.timemodified}`); },
+      () => { if (!folder) return; const f = newFile(time); filesOf(folder).push(f); expected.set(`f:${f.filename}@${time}`, { course: c.id, module: folder.id }); },
+      () => { const f = folder && pick(filesOf(folder)); if (!f) return; forget((k) => k.startsWith(`f:${f.filename}@`)); f.timemodified = time; expected.set(`f:${f.filename}@${time}`, { course: c.id, module: folder.id }); },
+      () => { const f = folder && remove(filesOf(folder)); if (f) forget((k) => k.startsWith(`f:${f.filename}@`)); },
       () => { if (!any) return; any.section.modules.splice(any.section.modules.indexOf(any.m), 1); forget((k, v) => k === `m:${any.m.id}` || v.module === any.m.id); },
       () => { if (!any) return; any.section.modules.splice(any.section.modules.indexOf(any.m), 1); pick(contents[c.id]).modules.push(any.m); }, // déplacé : pas une nouveauté
       () => { if (!any || any.m.modname === 'label') return; any.m.uservisible = !any.m.uservisible; hiddenOnce.add(any.m.id); forget((k, v) => k === `m:${any.m.id}` || v.module === any.m.id); },
       () => { const p = newPost(time); posts[forum.id].push(p); expected.set(`d:${p.discussion}`, { course: c.id }); },
       () => { const p = remove(posts[forum.id]); if (p) forget((k) => k === `d:${p.discussion}`); },
       () => { if (!any) return; any.section.modules.splice(any.section.modules.indexOf(any.m), 1); hidden.push({ ...any, course: c.id }); hiddenOnce.add(any.m.id); forget((k, v) => k === `m:${any.m.id}` || v.module === any.m.id); }, // caché…
-      () => { const x = hidden.shift(); if (!x) return; x.section.modules.push(x.m); if (x.m.modname === 'folder') { const f = newFile(time); x.m.contents.push(f); expected.set(`f:${f.filename}@${time}`, { course: x.course, module: x.m.id }); } }, // … puis republié avec un fichier de plus
+      () => { const x = hidden.shift(); if (!x) return; x.section.modules.push(x.m); if (filesOf(x.m)) { const f = newFile(time); filesOf(x.m).push(f); expected.set(`f:${f.filename}@${time}`, { course: x.course, module: x.m.id }); } }, // … puis republié avec un fichier de plus
       () => { const g = newGrade(time); grades[c.id].push(g); expected.set(`g:${c.id}:${g.id}:${g.gradeformatted}@${time}`, { course: c.id }); },
       () => { const g = pick(grades[c.id]); const value = pick(['70', '80', '90']); if (!g || g.gradeformatted === value) return; forget((k) => k.startsWith(`g:${c.id}:${g.id}:`)); g.gradeformatted = value; g.gradedategraded = time; expected.set(`g:${c.id}:${g.id}:${value}@${time}`, { course: c.id, maybe: true }); },
       () => { const n = newNotification(time); notifications.push(n); expected.set(`n:${n.id}`, {}); },
       () => { const n = remove(notifications); if (n) forget((k) => k === `n:${n.id}`); },
-      () => { const key = pick([`core_course_get_contents:${c.id}`, `gradereport_user_get_grade_items:${c.id}`, `mod_forum_get_forum_discussions:${forum.id}`]); if (!refused.delete(key)) refused.add(key); },
+      () => { const key = pick([`core_course_get_contents:${c.id}`, `gradereport_user_get_grade_items:${c.id}`, `mod_forum_get_forum_discussions:${forum.id}`, 'mod_assign_get_assignments:undefined']); if (!refused.delete(key)) refused.add(key); },
     ];
     pick(changes)();
   };
@@ -174,7 +178,7 @@ async function scenario(seed, { lateData }) {
   }
   for (const [key, { maybe }] of expected) if (!maybe) assert.ok(seen.has(key), `oublié : ${key}`);
   for (const [key, times] of seen) {
-    assert.ok(expected.has(key) || normal.has(key), `inventé : ${key}`);
+    assert.ok(expected.has(key) || normal.has(key) || late.has(key), `inventé : ${key}`);
     assert.ok(times === 1 || normal.has(key), `répété ${times} fois : ${key}`);
   }
   return expected.size;

@@ -72,7 +72,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
       {
         id: id(), section: 2, name: i % 2 ? 'מטלות' : 'Travaux à rendre', summary: '',
         modules: [
-          mod('assign', 'מטלה 1: מפת החוף', { dates: [{ label: 'נפתח:', timestamp: recent(9) }, { label: 'להגשה:', timestamp: year ? t(70) : now + (i + 1) * 5 * H }], completiondata: { state: 0 } }),
+          mod('assign', 'מטלה 1: מפת החוף', { statement: i % 2 ? [] : [{ ...file(0, recent(40)), filename: 'נוסח המטלה — énoncé.pdf' }], dates: [{ label: 'נפתח:', timestamp: recent(9) }, { label: 'להגשה:', timestamp: year ? t(70) : now + (i + 1) * 5 * H }], completiondata: { state: 0 } }),
           mod('quiz', 'Quiz de mi-parcours', { completiondata: { state: 1 }, uservisible: i % 4 !== 1, availabilityinfo: i % 4 === 1 ? '<p>Disponible à partir du <strong>15 janvier</strong></p>' : null }),
         ],
       },
@@ -122,6 +122,12 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
     core_webservice_get_site_info: () => ({ sitename: 'קמפוס  הצפון &amp; Cie', siteurl: SITE, release: '4.5.2', userid: 77, fullname: 'נועה Lefèvre', firstname: 'נועה', userpictureurl: `${SITE}/theme/image.php/boost/core/1/u/f1` }),
     core_enrol_get_users_courses: () => courses,
     core_course_get_contents: ({ courseid }) => contents[courseid] || [],
+    // Énoncés joints et consignes des devoirs : donnés à part, comme sur le vrai Moodle
+    mod_assign_get_assignments: ({ courseids }) => ({
+      courses: courseids.map((cid) => ({
+        id: cid, assignments: (contents[cid] || []).flatMap((s) => s.modules).filter((m) => m.statement).map((m) => ({ cmid: m.id, intro: '<p>להגיש קובץ PDF אחד. <a href="https://exemple.test/bareme">קריטריונים</a></p>', introattachments: m.statement })),
+      })),
+    }),
     core_course_get_updates_since: ({ courseid }) => ({ instances: changes[courseid] || [], warnings: [] }),
     gradereport_user_get_grade_items: ({ courseid }) => ({ usergrades: [{ gradeitems: grades[courseid] || [] }] }),
     mod_forum_get_forums_by_courses: ({ courseids }) => forums.filter((f) => courseids.includes(f.course)),

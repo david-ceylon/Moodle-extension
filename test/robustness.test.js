@@ -23,6 +23,7 @@ function fakeMoodle() {
     forums: [{ id: 10, course: 1, type: 'news' }, { id: 11, course: 1, type: 'general' }, { id: 20, course: 2, type: 'news' }],
     discussions: { 10: [], 20: [] },
     grades: { 1: [], 2: [] },
+    assignments: {}, // énoncés des devoirs, par cours
     events: [],
     notifications: [],
     fail: () => null, // (fonction, arguments) => code d'erreur, ou null
@@ -36,7 +37,8 @@ function fakeMoodle() {
     gradereport_user_get_grade_items: (a) => ({ usergrades: [{ gradeitems: m.grades[a.courseid] || [] }] }),
     mod_forum_get_forums_by_courses: (a) => m.forums.filter((f) => a.courseids.includes(f.course)),
     mod_forum_get_forum_discussions: (a) => ({ discussions: (m.discussions[a.forumid] || []).slice(0, a.perpage) }),
-    core_calendar_get_action_events_by_timesort: () => ({ events: m.events }),
+    mod_assign_get_assignments: (a) => ({ courses: a.courseids.map((id) => ({ id, assignments: m.assignments[id] || [] })) }),
+    core_calendar_get_action_events_by_timesort: (a) => ({ events: m.events.slice(m.events.findIndex((e) => e.id === a.aftereventid) + 1).slice(0, a.limitnum) }),
     message_popup_get_popup_notifications: (a) => ({ notifications: m.notifications.slice(0, a.limit) }),
   };
   m.client = {
@@ -504,6 +506,113 @@ test('serveur qui ne répond pas : la requête est abandonnée au lieu de bloque
   c.timeout = 30;
   await assert.rejects(() => c.call('x'), (e) => e.code === 'timeout' && /^\[timeout\]/.test(e.message));
   assert.ok(aborted);
+});
+
+// ---------------------------------------------------------------------------
+// Ce que Moodle donne à part ou par morceaux
+// ---------------------------------------------------------------------------
+
+/** Fichier joint à un devoir, tel que Moodle le décrit (sans `type`). */
+function joined(name, time) {
+  const { type, ...f } = file(name, time);
+  return f;
+}
+const assignment = (id, extra = {}) => ({ id, name: `Devoir ${id}`, modname: 'assign', url: `https://m.test/mod/assign/view.php?id=${id}`, ...extra });
+
+test('devoirs : énoncés joints et consignes affichés, chaque nouveau fichier signalé une fois', async () => {
+  const m = fakeMoodle();
+  m.contents[1][0].modules.push(assignment(50), assignment(51, { description: '<p>Consignes affichées sur la page</p>' }));
+  m.assignments[1] = [
+    { cmid: 50, intro: '<p>Rendre un PDF. <a href="https://exemple.test/bareme">Barème</a></p>', introattachments: [joined('sujet.pdf', NOW - 30 * DAY)] },
+    { cmid: 51, intro: '<p>Autres consignes</p>', introattachments: [] },
+  ];
+  const store = {};
+  assert.deepStrictEqual(titles(await sync(m, store, NOW)), []);
+  const homework = () => store.data.courses[0].sections[0].modules.filter((x) => x.modname === 'assign');
+  assert.deepStrictEqual(homework().map((x) => x.files.map((f) => `${f.path} ${f.type}`)), [['/sujet.pdf file'], []]);
+  assert.deepStrictEqual(homework().map((x) => x.description), ['Rendre un PDF. Barème', 'Consignes affichées sur la page']);
+  assert.deepStrictEqual(homework()[0].links, [{ url: 'https://exemple.test/bareme', text: 'Barème' }]);
+
+  m.assignments[1][0].introattachments.push(joined('annexe.pdf', NOW + HOUR));
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['new_files:Devoir 50']);
+
+  // Panne, puis fonction refusée : les énoncés déjà connus ne redeviennent pas « nouveaux »
+  for (const [code, kept] of [['http', 2], ['accessexception', 0]]) {
+    m.fail = (fn) => (fn === 'mod_assign_get_assignments' ? code : null);
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 3 * HOUR)), []);
+    assert.strictEqual(homework()[0].files.length, kept);
+    m.fail = () => null;
+    assert.deepStrictEqual(titles(await sync(m, store, NOW + 4 * HOUR)), []);
+    assert.strictEqual(homework()[0].files.length, 2);
+  }
+  m.contents[2][0].modules.push(assignment(60));
+  m.assignments[2] = [{ cmid: 60, introattachments: [joined('td.pdf', NOW)] }];
+  const r = await sync(m, store, NOW + 5 * HOUR);
+  assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.files.length]), [['new_module', 1]]);
+});
+
+test('devoirs : à la mise à jour de l’appli, les énoncés qu’elle ne montrait pas encore ne sont pas tous « nouveaux »', async () => {
+  const m = fakeMoodle();
+  m.contents[1][0].modules.push(assignment(50));
+  m.assignments[1] = [{ cmid: 50, introattachments: [joined('sujet.pdf', NOW - DAY)] }];
+  const old = { 'm:50': 1, on: 0 };
+  for (const c of [1, 2]) for (const x of m.contents[c][0].modules) { old[`m:${x.id}`] = 1; for (const f of x.contents || []) old[`f:${x.id}:/${f.filename}`] = f.timemodified; }
+  const store = { snapshot: old, feed: [], lastSync: NOW - DAY };
+  m.fail = (fn) => (fn === 'mod_assign_get_assignments' ? 'http' : null); // la première fois, Moodle ne répond pas
+  assert.deepStrictEqual(titles(await sync(m, store, NOW)), []);
+  m.fail = () => null;
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
+  m.assignments[1][0].introattachments.push(joined('annexe.pdf', NOW + HOUR));
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['new_files:Devoir 50']);
+});
+
+test('échéances : toutes celles du semestre, même si Moodle les donne 50 par 50', async () => {
+  const m = fakeMoodle();
+  m.events = Array.from({ length: 120 }, (_, i) => ({ id: 900 + i, name: `Devoir ${i}`, timesort: NOW + i * HOUR, course: m.courses[0], url: 'https://m.test/mod/assign/view.php?id=5' }));
+  const store = {};
+  await sync(m, store, NOW);
+  assert.strictEqual(store.data.deadlines.length, 120);
+  assert.strictEqual(m.calls.filter((c) => c.startsWith('core_calendar')).length, 3);
+  let calls = 0;
+  m.fail = (fn) => (fn.startsWith('core_calendar') && ++calls > 1 ? 'http' : null); // panne au milieu de la liste
+  await sync(m, store, NOW + HOUR);
+  assert.strictEqual(store.data.deadlines.length, 120);
+});
+
+test('liste des cours : demandée sans compter les inscrits, si ce Moodle le permet', async () => {
+  const m = fakeMoodle();
+  const asked = [];
+  const { call } = m.client;
+  m.client.call = (fn, args) => { if (fn === 'core_enrol_get_users_courses') asked.push(args); return call(fn, args); };
+  await sync(m, {}, NOW);
+  m.user.version = '2024100704.00';
+  await sync(m, {}, NOW);
+  assert.deepStrictEqual(asked, [{ userid: 7 }, { userid: 7, returnusercount: 0 }]);
+  m.fail = (fn, a) => ('returnusercount' in a ? 'invalidparameter' : null);
+  const store = {};
+  await sync(m, store, NOW);
+  assert.strictEqual(store.data.courses.length, 2);
+});
+
+test('notification déjà lue sur le site de Moodle : dans le fil, mais lue et sans alerte', async () => {
+  const m = fakeMoodle();
+  const store = {};
+  await sync(m, store, NOW);
+  m.notifications = [{ id: 2, subject: 'Lue', timecreated: NOW + HOUR, read: true }, { id: 1, subject: 'Pas lue', timecreated: NOW + HOUR, read: false }];
+  const r = await sync(m, store, NOW + 2 * HOUR);
+  assert.deepStrictEqual(r.newItems.map((i) => [i.title, i.read]), [['Lue', true], ['Pas lue', false]]);
+  assert.deepStrictEqual(S.filterForNotification(r.newItems).map((i) => i.title), ['Pas lue']);
+});
+
+test('annonce épinglée, plus vieille que les autres : une annonce oubliée ne remonte pas comme nouvelle', async () => {
+  const m = fakeMoodle();
+  const list = Array.from({ length: 30 }, (_, i) => ({ discussion: 500 + i, subject: `A${i}`, message: 'x', created: NOW - (30 + i) * DAY }));
+  const pinned = { discussion: 400, subject: 'Épinglée', message: 'x', created: NOW - 300 * DAY, pinned: true };
+  m.discussions[10] = [pinned, ...list];
+  const store = {};
+  await sync(m, store, NOW);
+  m.discussions[10] = [pinned, ...list.slice(1)]; // une annonce supprimée : la suivante entre dans la liste
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
 });
 
 test('erreurs du serveur : codes clairs', async () => {

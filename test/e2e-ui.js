@@ -228,6 +228,41 @@ test('cours : textes et liens que l’enseignant place entre les activités', {}
   assert.match(await page.locator('.section-card').last().textContent(), /Les marées.*Disponible à partir du 3 mars/, 'section verrouillée');
 });
 
+test('devoirs : l’énoncé joint s’ouvre depuis le cours, et un ajout est signalé', {}, async ({ page, campus }) => {
+  const sync = async () => {
+    await page.click('button[title="Synchroniser maintenant"]');
+    await page.waitForSelector('.toast');
+    await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
+  };
+  const homework = campus.contents[300][2].modules[0];
+  homework.statement.push({ ...homework.statement[0], filename: 'annexe.pdf', timemodified: Math.floor(Date.now() / 1000) });
+  await sync();
+  const news = page.locator('.feed-item.unread').first();
+  assert.match(await news.innerText(), /Nouveau fichier[\s\S]*מטלה 1[\s\S]*annexe/);
+  await news.locator('.feed-title').click();
+  const row = page.locator(`#mod-${homework.id}`);
+  await row.waitFor();
+  assert.match(await row.innerText(), /להגיש קובץ PDF אחד\. קריטריונים/);
+  // « נפתח : 12 déc. 22:32 » : le libellé en hébreu ne met pas la date dans le désordre
+  assert.deepEqual(await row.evaluate((el) => {
+    const walker = document.createTreeWalker(el.querySelector('.module-head .faint'), NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (walker.nextNode()) {
+      const text = walker.currentNode.data;
+      for (const word of [/נפתח/, /\d+(?= [a-zé]+)/, /\d\d:\d\d/]) {
+        const at = word.exec(text);
+        if (!at || found.length === 3) continue;
+        const range = document.createRange();
+        range.setStart(walker.currentNode, at.index);
+        range.setEnd(walker.currentNode, at.index + at[0].length);
+        found.push(range.getBoundingClientRect().left);
+      }
+    }
+    return found.length === 3 && found[0] < found[1] && found[1] < found[2];
+  }), true);
+  assert.deepEqual(await row.locator('.file').evaluateAll((list) => list.map((f) => [f.querySelector('.fname').textContent, !!f.querySelector('.pill.new')])), [['annexe.pdf', true], ['נוסח המטלה — énoncé.pdf', false]]);
+});
+
 test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {}, async ({ page }) => {
   await page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first().click();
   assert.match(await page.textContent('.course-hero'), /999 fichiers/);

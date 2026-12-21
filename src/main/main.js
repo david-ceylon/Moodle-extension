@@ -253,10 +253,17 @@ async function downloadTo(url, dest) {
   }
 }
 
-/** Emplacement du fichier ouvert : change quand l'enseignant remplace le fichier, sinon on rouvrirait l'ancienne version. */
+/** Fichiers ouverts depuis l'appli. */
+const openedDir = () => path.join(app.getPath('userData'), 'fichiers');
+
+/**
+ * Emplacement du fichier ouvert : change quand l'enseignant remplace le fichier, sinon on rouvrirait l'ancienne version.
+ * Date inconnue (lien trouvé dans un texte) : une copie par jour.
+ */
 function cachePathFor(url, name, time) {
-  const hash = crypto.createHash('sha1').update(`${stripToken(url)}@${time || 0}`).digest('hex').slice(0, 12);
-  return path.join(app.getPath('userData'), 'fichiers', hash, safeName(name));
+  const version = time || `jour ${Math.floor(Date.now() / 1000 / DAY)}`;
+  const hash = crypto.createHash('sha1').update(`${stripToken(url)}@${version}`).digest('hex').slice(0, 12);
+  return path.join(openedDir(), hash, safeName(name));
 }
 
 /**
@@ -341,7 +348,10 @@ function registerIpc() {
     clearInterval(autoSyncTimer);
     store.delete(...SYNC_KEYS, 'token', 'privateToken', 'account');
     send('sync:progress', null);
-    if (forgetDevice) await clearAllSessionData();
+    if (forgetDevice) {
+      await fs.promises.rm(openedDir(), { recursive: true, force: true }).catch(() => {}); // un fichier encore ouvert peut être verrouillé
+      await clearAllSessionData();
+    }
     return publicState();
   });
 
