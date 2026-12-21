@@ -99,6 +99,12 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     // Right password -> redirect with code and state
     const { client, verifier, login } = await oauthLogin(base);
     assert.strictEqual(login.status, 302);
+    // A malformed request is refused properly (not a server error)
+    const malformed = await fetch(`${base}/oauth/login`, {
+      method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: form({ client_id: client.client_id, redirect_uri: REDIRECT, code_challenge: 'x', resource: 'not a url', password: PASSWORD }),
+    });
+    assert.strictEqual(malformed.status, 400);
     const back = new URL(login.headers.get('location'));
     assert.strictEqual(back.origin + back.pathname, REDIRECT);
     assert.strictEqual(back.searchParams.get('state'), 'xyz');
@@ -142,6 +148,8 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     const course = parse(await call('moodle_course', { course: 'Algorithmique' }));
     assert.strictEqual(course.short_name, 'INF301');
     assert.ok(course.sections.length > 3);
+    const section = parse(await call('moodle_course', { course: course.id, section: course.sections[1].name }));
+    assert.deepStrictEqual(section.sections, [course.sections[1]]);
     const ambiguous = await call('moodle_course', { course: 'zzz-unknown' });
     assert.strictEqual(ambiguous.isError, true);
     assert.match(ambiguous.content[0].text, /No course matches/);

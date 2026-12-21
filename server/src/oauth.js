@@ -210,15 +210,17 @@ ${inputs}
     const client = await this.clientsStore.getClient(body.client_id);
     if (!client) return res.status(400).type('text').send('Unknown client. Remove the connector in Claude and add it again.');
     if (!client.redirect_uris.includes(body.redirect_uri)) return res.status(400).type('text').send('Invalid redirect URI.');
-    if (!body.code_challenge) return res.status(400).type('text').send('Missing PKCE code challenge.');
+    if (!body.code_challenge || typeof body.code_challenge !== 'string') return res.status(400).type('text').send('Missing PKCE code challenge.');
+    if (body.resource && !URL.canParse(String(body.resource))) return res.status(400).type('text').send('Invalid resource.');
     const params = {
       redirectUri: body.redirect_uri,
       state: body.state || undefined,
       codeChallenge: body.code_challenge,
       scopes: body.scope ? String(body.scope).split(' ').filter(Boolean) : [],
-      resource: body.resource ? new URL(body.resource) : undefined,
+      resource: body.resource ? new URL(String(body.resource)) : undefined,
     };
 
+    for (const [k, times] of this.failures) if (times.every((t) => Date.now() - t >= LOGIN_WINDOW_MS)) this.failures.delete(k);
     const recent = (this.failures.get(ip) || []).filter((t) => Date.now() - t < LOGIN_WINDOW_MS);
     if (recent.length >= LOGIN_MAX_FAILURES) {
       return sendPage(res, 429, this.loginPage(client, params, 'Too many attempts. Try again in 15 minutes.'), params.redirectUri);
