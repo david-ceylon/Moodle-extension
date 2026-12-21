@@ -167,6 +167,19 @@ test('annonces sans texte ou sous forme de tableau', {}, async ({ page }) => {
   assert.match(await page.textContent('.announcement-body'), /תאריך \| שעה \| חדר/);
 });
 
+test('cours : textes et liens que l’enseignant place entre les activités', {}, async ({ page, opened }) => {
+  await page.locator('.course-nav .nav-item').first().click();
+  const general = page.locator('.section-card').first();
+  assert.equal(await general.locator('.module').count(), 3, 'deux activités et un texte (le texte vide est ignoré)');
+  assert.match(await general.locator('.module').nth(2).textContent(), /השיעורים מוקלטים\. הקלטות/);
+  await general.locator('.module-text a:has-text("הקלטות")').click();
+  await general.locator('.section-summary a').click();
+  await general.locator('.module-name:has-text("Salle Zoom")').click();
+  assert.deepEqual(await opened(), ['https://exemple.test/enregistrements', 'https://exemple.test/syllabus', 'https://zoom.exemple.test/j/123456']);
+  await general.locator('.module-text .file').click();
+  assert.match((await opened())[3], /\/webservice\/pluginfile\.php\/9001\/mod_label\/intro\/horaires\.png\?token=/);
+});
+
 test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {}, async ({ page }) => {
   await page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first().click();
   assert.match(await page.textContent('.course-hero'), /999 fichiers/);

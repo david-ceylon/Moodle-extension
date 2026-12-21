@@ -224,12 +224,12 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .grade-big { font-size: 22px; font-weight: 780; letter-spacing: -.02em; }
 
 .files { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-.file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg-soft); border: 1px solid transparent; }
+.file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg-soft); border: 1px solid transparent; cursor: pointer; }
 .file:hover { border-color: var(--border); background: var(--bg-hover); }
 .file-ext { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: white; flex: none; letter-spacing: .02em; }
 .file-ext.small-ext { width: 28px; height: 28px; font-size: 9px; }
 .file-name { font-weight: 560; cursor: pointer; min-width: 0; }
-.file-name:hover span, .file-name:hover div { text-decoration: underline; }
+.file:hover .file-name div, .file:hover .file-name span, .files-table tr:hover .file-name span { text-decoration: underline; }
 .files-more { align-self: flex-start; }
 .file .file-actions { display: flex; gap: 2px; opacity: .6; }
 .file:hover .file-actions { opacity: 1; }
@@ -269,6 +269,8 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .module-name.plain { cursor: default; }
 .module-name:not(.plain):hover { color: var(--accent-text); }
 .module .rich { margin-top: 4px; }
+.module-text { padding-inline-start: 64px; background: color-mix(in srgb, var(--bg-soft) 45%, transparent); }
+.module-text .rich { margin-top: 0; }
 .grade-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .grade-row:last-child { border-bottom: 0; }
 .feedback { white-space: pre-line; overflow-wrap: anywhere; margin-top: 4px; }
@@ -285,6 +287,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .files-table th { text-align: start; font-size: 12px; color: var(--text-3); font-weight: 600; padding: 10px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .files-table th button { border: 0; background: none; padding: 0; font-weight: inherit; }
 .files-table th button:hover { color: var(--text); }
+.files-table tbody tr { cursor: pointer; }
 .files-table .c-name { width: auto; }
 .files-table .c-course, .files-table .c-place { width: 21%; }
 .files-table .c-size { width: 86px; }
@@ -402,6 +405,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .tabs { overflow: auto hidden; }
   .tab { flex: none; padding: 10px; }
   .module { padding: 12px; }
+  .module-text { padding-inline-start: 58px; }
   .section-head { padding: 12px; }
   .deadline-row { flex-wrap: wrap; row-gap: 8px; }
   .deadline-row > .grow { flex: 1 1 calc(100% - 70px); }

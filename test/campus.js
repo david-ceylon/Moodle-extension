@@ -37,6 +37,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
   const grades = {};
   const discussions = {};
   const forums = [];
+  const changes = {}; // journal des modifications de Moodle (core_course_get_updates_since), par cours
   for (let i = 0; i < total; i++) {
     const year = Math.floor(i / Math.ceil(total / 4)); // 0 : cette année, 3 : il y a trois ans
     const cid = 300 + i;
@@ -55,7 +56,8 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         modules: [
           mod('forum', i % 2 ? 'לוח מודעות' : 'Annonces'),
           mod('url', i % 2 ? 'חדר זום' : 'Salle Zoom', { contents: [{ type: 'url', filename: 'zoom', filepath: null, fileurl: 'https://zoom.exemple.test/j/123456', timemodified: t(1), timecreated: null, filesize: 0 }] }),
-          mod('label', 'Texte'),
+          mod('label', 'Texte', { description: '<div><p>השיעורים מוקלטים. <a href="https://exemple.test/enregistrements">הקלטות</a></p><p><img src="https://moodle.demo-universite.fr/webservice/pluginfile.php/9001/mod_label/intro/horaires.png"></p></div>' }),
+          mod('label', '', { description: '<hr>' }),
         ],
       },
       {
@@ -87,7 +89,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
       { id: id(), itemname: 'עבודת גמר', itemtype: 'mod', graderaw: i % 2 ? 83 : null, gradeformatted: 'B (83.5 %)', grademax: 100, percentageformatted: '83.5 %', gradedategraded: recent(2) },
       { id: id(), itemtype: 'course', gradeformatted: i % 3 === 2 ? '-' : `${70 + (i % 25)}.00` },
     ];
-    const forum = { id: 900 + i, course: cid, type: 'news', numdiscussions: 4 };
+    const forum = { id: 900 + i, course: cid, type: 'news', numdiscussions: 4, cmid: sections[0].modules[0].id };
     forums.push(forum);
     const teacher = i % 2 ? 'ד״ר נעמה ברקוביץ׳' : 'Pr. Hélène Marchand';
     discussions[forum.id] = [
@@ -112,6 +114,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
     core_webservice_get_site_info: () => ({ sitename: 'קמפוס  הצפון &amp; Cie', siteurl: SITE, release: '4.5.2', userid: 77, fullname: 'נועה Lefèvre', firstname: 'נועה', userpictureurl: `${SITE}/theme/image.php/boost/core/1/u/f1` }),
     core_enrol_get_users_courses: () => courses,
     core_course_get_contents: ({ courseid }) => contents[courseid] || [],
+    core_course_get_updates_since: ({ courseid }) => ({ instances: changes[courseid] || [], warnings: [] }),
     gradereport_user_get_grade_items: ({ courseid }) => ({ usergrades: [{ gradeitems: grades[courseid] || [] }] }),
     mod_forum_get_forums_by_courses: ({ courseids }) => forums.filter((f) => courseids.includes(f.course)),
     mod_forum_get_forum_discussions: ({ forumid }) => ({ discussions: discussions[forumid] || [] }),
@@ -124,7 +127,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
   };
 
   return {
-    demo: true, siteUrl: SITE, token: 'demo', courses, contents, grades, discussions, deadlines,
+    demo: true, siteUrl: SITE, token: 'demo', courses, contents, grades, discussions, deadlines, changes,
     async call(fn, args) {
       if (!handlers[fn]) throw Object.assign(new Error('Fonction absente'), { code: 'invalidfunction' });
       return handlers[fn](args || {});

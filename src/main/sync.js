@@ -20,7 +20,7 @@ const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisati
 const NEWS_PER_FORUM = 15;
 const NOTIFICATIONS_MAX = 40;
 const SNAPSHOT_VERSION = 2;
-const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']);
+const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']); // pas des activités (les textes « label » sont rangés à part, voir normalizeLabels)
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -225,6 +225,25 @@ function orderSections(list) {
   return out;
 }
 
+/**
+ * Textes placés par l'enseignant entre les activités (« étiquettes » Moodle) : consignes, lien de visioconférence…
+ * `after` : activité qui précède le texte (null : tout en haut de la section).
+ */
+function normalizeLabels(modules) {
+  const out = [];
+  let after = null;
+  for (const m of modules) {
+    if (!IGNORED_MODULES.has(m.modname)) after = m.id;
+    if (m.modname !== 'label' || m.uservisible === false) continue;
+    const text = cut(stripHtml(m.description), 2000);
+    const links = extractLinks(m.description, 10);
+    const images = extractImages(m.description, 5);
+    if (!text && !links.length && !images.length) continue;
+    out.push({ id: m.id, after, text, ...(links.length ? { links } : {}), ...(images.length ? { images } : {}) });
+  }
+  return out;
+}
+
 function normalizeSections(contents) {
   return orderSections(contents || []).map((s) => {
     const out = {
@@ -235,6 +254,8 @@ function normalizeSections(contents) {
     };
     const links = extractLinks(s.summary, 10);
     if (links.length) out.links = links;
+    const labels = normalizeLabels(s.modules || []);
+    if (labels.length) out.labels = labels;
     return out;
   });
 }
@@ -311,6 +332,7 @@ function normalizeAnnouncement(d, forum) {
   return {
     id: d.discussion || d.id,
     forumId: forum.id,
+    moduleId: forum.cmid || null,
     subject: oneLine(d.subject || d.name),
     message: cut(stripHtml(d.message), 12000),
     links: extractLinks(d.message),

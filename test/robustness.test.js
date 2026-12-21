@@ -333,6 +333,24 @@ test('noms, notes et annonces nettoyés, liens et images conservés', async () =
   assert.ok(!JSON.stringify([data, newItems]).includes('JETON'), 'le jeton n\'est jamais enregistré avec les données');
 });
 
+test('textes placés entre les activités : conservés à leur place, avec leurs liens', async () => {
+  const m = fakeMoodle();
+  const label = (id, description, extra = {}) => ({ id, name: 'Texte…', modname: 'label', description, ...extra });
+  const [a, b] = m.contents[1][0].modules;
+  m.contents[1][0].modules = [
+    label(1, '<p>Visio : <a href="https://visio.test/j?token=9">rejoindre</a></p>'), a, label(2, '<hr><p>&nbsp;</p>'), label(3, '<p>À lire avant&nbsp;:</p>'), b,
+    label(4, '<img src="https://m.test/webservice/pluginfile.php/3/mod_label/intro/horaires.png">'), label(5, '<p>caché</p>', { uservisible: false }),
+  ];
+  const { data, newItems } = await sync(m, {}, NOW);
+  const s = data.courses[0].sections[0];
+  assert.deepStrictEqual(s.modules.map((x) => x.id), [a.id, b.id], 'ce ne sont pas des activités');
+  assert.deepStrictEqual(s.labels.map((l) => [l.id, l.after, l.text]), [[1, null, 'Visio : rejoindre'], [3, a.id, 'À lire avant :'], [4, b.id, '']]);
+  assert.deepStrictEqual(s.labels[0].links, [{ url: 'https://visio.test/j?token=9', text: 'rejoindre' }]);
+  assert.deepStrictEqual(s.labels[2].images.map((f) => f.name), ['horaires.png']);
+  assert.ok(!('labels' in data.courses[1].sections[0]));
+  assert.ok(!newItems.some((i) => [1, 3, 4].includes(i.moduleId)));
+});
+
 test('noms de cours : code retiré, sauf si deux cours portent le même nom', () => {
   const names = S.nameCourses([
     { fullname: '123456.7.8901 - Analyse', shortname: 'x'.repeat(40) },
@@ -420,9 +438,11 @@ test('adresse des fichiers : jeton ajouté seulement pour ce Moodle, jamais enre
   assert.strictEqual(c.fileUrl('https://m.test/moodle/pluginfile.php/1/a.pdf?forcedownload=1', { download: false }), 'https://m.test/moodle/webservice/pluginfile.php/1/a.pdf?token=T');
   assert.strictEqual(c.fileUrl('https://m.test/moodle/pluginfile.php/1/a.pdf', { download: true }), 'https://m.test/moodle/webservice/pluginfile.php/1/a.pdf?forcedownload=1&token=T');
   assert.strictEqual(c.fileUrl('https://pirate.test/pluginfile.php/1/a.pdf'), 'https://pirate.test/pluginfile.php/1/a.pdf');
-  assert.strictEqual(stripToken('https://m.test/x.pdf?forcedownload=1&token=abc'), 'https://m.test/x.pdf?forcedownload=1');
-  assert.strictEqual(stripToken('https://m.test/x.pdf?token=abc&a=1#p'), 'https://m.test/x.pdf?a=1#p');
-  assert.strictEqual(stripToken('https://m.test/x.pdf?token=abc'), 'https://m.test/x.pdf');
+  const doc = 'https://m.test/webservice/pluginfile.php/9/x.pdf';
+  assert.strictEqual(stripToken(`${doc}?forcedownload=1&token=abc`), `${doc}?forcedownload=1`);
+  assert.strictEqual(stripToken(`${doc}?token=abc&a=1#p`), `${doc}?a=1#p`);
+  assert.strictEqual(stripToken(`${doc}?token=abc`), doc);
+  assert.strictEqual(stripToken('https://visio.test/salle?token=abc'), 'https://visio.test/salle?token=abc', 'le « token » d\'un autre site fait partie du lien');
   assert.strictEqual(stripToken(null), null);
 });
 

@@ -140,6 +140,9 @@ const press = (fn) => ({
   },
 });
 
+/** Toute la ligne ouvre l'élément (plus facile à toucher du doigt), sauf ses boutons et ses liens. */
+const pressRow = (open) => (e) => { if (!e.target.closest('button, a, [role="button"]') && !String(getSelection())) open(); };
+
 /** Progression de la synchronisation : suivie à part, pour ne pas redessiner tout l'écran à chaque étape. */
 let progress = null;
 const progressViews = new Set();
@@ -191,7 +194,7 @@ function FileRow({ f, ctx, isNew, onUse }) {
   const open = () => { if (onUse) onUse(); return link ? ctx.openLink(f.url) : ctx.openFile(f); };
   const info = link ? [] : [subfolder(f), fmtSize(f.size), f.time ? fmtRelative(f.time) : ''].filter(Boolean);
   return html`
-    <div class="file">
+    <div class="file" onClick=${pressRow(open)}>
       <${FileIcon} f=${f} />
       <div class="grow">
         <div class="row">
@@ -813,7 +816,7 @@ function ModuleRow({ m, ctx, counts }) {
   const files = file || link ? [] : m.files;
   return html`
     <div class=${'module' + (isNew ? ' is-new' : '')} id=${'mod-' + m.id}>
-      <div class="mod-icon" style=${{ background: `color-mix(in srgb, ${info.color} 15%, transparent)`, color: info.color }}><${Icon} name=${info.icon} /></div>
+      <div class=${'mod-icon' + (open ? ' clickable' : '')} onClick=${open} style=${{ background: `color-mix(in srgb, ${info.color} 15%, transparent)`, color: info.color }}><${Icon} name=${info.icon} /></div>
       <div class="grow">
         <div class="row wrap">
           <span class=${'module-name' + (open ? '' : ' plain')} dir="auto" ...${open ? press(open) : {}}>${m.name}</span>
@@ -842,6 +845,15 @@ function ModuleRow({ m, ctx, counts }) {
       </div>
     </div>`;
 }
+
+/** Texte (consignes, lien de visioconférence…) placé par l'enseignant entre deux activités. */
+const SectionText = ({ l, ctx }) => html`
+  <div class="module module-text">
+    <div class="grow">
+      ${(l.text || l.links) && html`<${RichText} text=${l.text} links=${l.links} ctx=${ctx} cls="align small" />`}
+      ${l.images && html`<${FileList} files=${l.images} ctx=${ctx} />`}
+    </div>
+  </div>`;
 
 /** Tous les fichiers des cours : [{ f, m, s, course, text }] */
 function collectFiles(courses) {
@@ -885,7 +897,7 @@ function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
             const open = () => { ctx.markModuleRead(m.id); ctx.openFile(f); };
             const place = [m.modname === 'resource' ? s.name : m.name, subfolder(f)].filter(Boolean).join(' › ');
             return html`
-              <tr key=${`${m.id}:${f.path}`}>
+              <tr key=${`${m.id}:${f.path}`} onClick=${pressRow(open)}>
                 <td>
                   <div class="row">
                     <${FileIcon} f=${f} small />
@@ -945,7 +957,8 @@ function CourseView({ course, ctx, state, route, counts }) {
   const code = courseCode(course);
   const files = useMemo(() => collectFiles([course]), [course]);
   const rows = useMemo(() => searchFiles(files, q), [files, q]);
-  const sections = course.sections.filter((s) => s.modules.length || s.summary);
+  const sections = course.sections.filter((s) => s.modules.length || s.summary || s.links || s.labels);
+  const texts = (s, after) => (s.labels || []).filter((l) => l.after === after).map((l) => html`<${SectionText} key=${'l' + l.id} l=${l} ctx=${ctx} />`);
   const deadlines = (state.data.deadlines || []).filter((d) => d.courseId === course.id && d.time > nowS() - 2 * DAY).sort((a, b) => a.time - b.time);
   const toggle = (id) => { const next = new Set(collapsed); if (!next.delete(id)) next.add(id); setCollapsed(next); };
   const tabs = [
@@ -997,7 +1010,8 @@ function CourseView({ course, ctx, state, route, counts }) {
                 <span class="faint small nowrap">${t('course.items', s.modules.length)}</span>
               </div>
               ${open && (s.summary || s.links) && html`<div class="section-summary"><${RichText} text=${s.summary} links=${s.links} ctx=${ctx} cls="align muted small" /></div>`}
-              ${open && s.modules.map((m) => html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} />`)}
+              ${open && texts(s, null)}
+              ${open && s.modules.map((m) => [html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} />`, texts(s, m.id)])}
             </div>`;
         })}` : html`<${EmptyPart} course=${course} part="C" icon="layers" title=${t('course.empty')} text=${t('course.emptyText')} />`)}
 

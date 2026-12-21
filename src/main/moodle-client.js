@@ -160,9 +160,12 @@ async function findSite(input, fetchImpl) {
   throw firstError;
 }
 
-/** Retire le jeton d'une adresse de fichier (on ne l'enregistre jamais : il est ajouté au moment d'ouvrir le fichier). */
+/**
+ * Retire le jeton d'une adresse de fichier Moodle (on ne l'enregistre jamais : il est ajouté au moment d'ouvrir le fichier).
+ * Les autres adresses restent telles quelles : le « token= » d'un lien de visioconférence est nécessaire pour l'ouvrir.
+ */
 function stripToken(url) {
-  if (typeof url !== 'string' || !/[?&]token=/.test(url)) return url;
+  if (typeof url !== 'string' || !url.includes('/pluginfile.php') || !/[?&]token=/.test(url)) return url;
   return url.replace(/([?&])token=[^&#]*&?/, '$1').replace(/[?&](?=#|$)/, '');
 }
 
