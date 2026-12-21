@@ -82,8 +82,9 @@ test('client REST contre le faux serveur Moodle (jeton, erreurs, fichiers)', asy
     const data = await fetchEverything(c);
     assert.strictEqual(data.courses.length, 6);
     const f = data.courses[0].sections[1].modules[0].files[0];
-    assert.ok(f.url.startsWith(origin) && f.url.includes('token='));
-    const res = await fetch(f.url);
+    assert.ok(f.url.startsWith(origin) && !f.url.includes('token='), 'le jeton n\'est pas enregistré dans l\'adresse');
+    assert.strictEqual((await fetch(f.url)).status, 403);
+    const res = await fetch(c.fileUrl(f.url));
     assert.ok((await res.text()).startsWith('%PDF'));
   } finally {
     server.close();

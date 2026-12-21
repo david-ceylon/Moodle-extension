@@ -10,6 +10,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'dist-web');
 const build = Date.now().toString(36);
+const { version } = require(path.join(root, 'package.json'));
 // NATIVE=1 : version embarquée dans l'appli Android (Capacitor injecte ses propres scripts,
 // incompatibles avec la politique de sécurité stricte de la version web).
 const NATIVE = !!process.env.NATIVE;
@@ -29,7 +30,7 @@ for (const f of ['moodle-client', 'sync', 'demo']) {
 
 copy('node_modules/htm/preact/standalone.module.js', 'vendor/htm-preact.js');
 copy('src/renderer/styles.css', 'styles.css');
-copy('src/renderer/web-bridge.js', 'web-bridge.js');
+write('web-bridge.js', fs.readFileSync(path.join(root, 'src/renderer/web-bridge.js'), 'utf8').replace('__VERSION__', version));
 copy('src/renderer/i18n.js', 'i18n.js');
 copy('src/renderer/web-core.js', 'shared/web-core.js');
 write('app.js', fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8').replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js'));

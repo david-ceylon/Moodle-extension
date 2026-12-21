@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Petit stockage persistant en JSON dans le dossier de données de l'application.
- * Le jeton Moodle est chiffré avec le trousseau du système (safeStorage) quand c'est possible.
+ * Le jeton Moodle est chiffré avec le trousseau du système (safeStorage) quand c'est possible,
+ * et le fichier n'est lisible que par l'utilisateur.
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,9 +15,11 @@ class Store {
     this.decrypt = decrypt;
     this.data = {};
     try {
-      this.data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-    } catch {
-      this.data = {};
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.data = saved;
+    } catch (e) {
+      // Fichier abîmé : on repart de zéro, mais on en garde une copie
+      if (e.code !== 'ENOENT') try { fs.copyFileSync(this.file, this.file + '.abime'); } catch { /* illisible */ }
     }
   }
 
@@ -25,12 +28,17 @@ class Store {
   }
 
   set(key, value) {
-    this.data[key] = value;
+    this.assign({ [key]: value });
+  }
+
+  /** Enregistre plusieurs valeurs d'un seul coup (jamais à moitié, même si l'ordinateur s'éteint). */
+  assign(values) {
+    Object.assign(this.data, values);
     this._save();
   }
 
-  delete(key) {
-    delete this.data[key];
+  delete(...keys) {
+    for (const k of keys) delete this.data[k];
     this._save();
   }
 
@@ -56,7 +64,13 @@ class Store {
   _save() {
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data));
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(this.data));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, this.file);
   }
 }

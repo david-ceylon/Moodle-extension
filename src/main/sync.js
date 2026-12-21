@@ -4,52 +4,170 @@
  * puis compare avec la synchronisation précédente pour produire le fil des nouveautés.
  *
  * Fonctions pures (pas d'Electron ici) → testables avec `npm test`.
+ *
+ * Règle d'or : une panne passagère (réseau, serveur surchargé…) ne doit JAMAIS faire croire qu'un contenu a
+ * disparu, sinon tout le cours réapparaît comme « nouveau » à la synchronisation suivante.
  */
+
+// Même fichier partout : `require` sur l'ordinateur et le serveur, variable globale ailleurs.
+const ClientLib = typeof module !== 'undefined' && module.exports ? require('./moodle-client') : globalThis.MoodleClientLib;
 
 const DAY = 86400;
 const FIRST_SYNC_WINDOW = 14 * DAY; // à la 1re synchro, on considère « nouveau » ce qui date de moins de 14 jours
 const FEED_MAX = 500;
-const IGNORED_MODULES = new Set(['label', 'qbank']);
+const PARALLEL = 6; // requêtes simultanées vers Moodle
+const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisation (Moodle est en panne)
+const NEWS_PER_FORUM = 15;
+const NOTIFICATIONS_MAX = 40;
+const SNAPSHOT_VERSION = 2;
+const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']);
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
   let i = 0;
+  let stopped = false;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (i < items.length) {
+    while (i < items.length && !stopped) {
       const idx = i++;
-      out[idx] = await fn(items[idx], idx);
+      try {
+        out[idx] = await fn(items[idx], idx);
+      } catch (e) {
+        stopped = true; // inutile de continuer à interroger Moodle si l'ensemble a déjà échoué
+        throw e;
+      }
     }
   });
   await Promise.all(workers);
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Textes : Moodle renvoie du HTML → texte lisible (sans DOM : ce code tourne aussi dans QuickJS)
+// ---------------------------------------------------------------------------
+
+const ENTITIES = (() => {
+  const map = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", OElig: 'Œ', oelig: 'œ', Scaron: 'Š', scaron: 'š', Yuml: 'Ÿ', circ: 'ˆ', tilde: '˜',
+    ensp: ' ', emsp: ' ', thinsp: ' ', zwnj: '\u200c', zwj: '\u200d', lrm: '\u200e', rlm: '\u200f', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’',
+    sbquo: '‚', ldquo: '“', rdquo: '”', bdquo: '„', dagger: '†', Dagger: '‡', bull: '•', hellip: '…', permil: '‰', prime: '′', Prime: '″',
+    lsaquo: '‹', rsaquo: '›', euro: '€', trade: '™', larr: '←', uarr: '↑', rarr: '→', darr: '↓', harr: '↔', lArr: '⇐', rArr: '⇒', hArr: '⇔',
+    forall: '∀', part: '∂', exist: '∃', empty: '∅', nabla: '∇', isin: '∈', notin: '∉', ni: '∋', prod: '∏', sum: '∑', minus: '−', radic: '√',
+    infin: '∞', and: '∧', or: '∨', cap: '∩', cup: '∪', int: '∫', asymp: '≈', ne: '≠', equiv: '≡', le: '≤', ge: '≥', sub: '⊂', sup: '⊃',
+    sube: '⊆', supe: '⊇', oplus: '⊕', perp: '⊥', sdot: '⋅', check: '✓',
+  };
+  const range = (first, names) => names.split(' ').forEach((n, i) => { map[n] = String.fromCharCode(first + i); });
+  range(160, 'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml');
+  range(913, 'Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho _ Sigma Tau Upsilon Phi Chi Psi Omega');
+  range(945, 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega');
+  return map;
+})();
+
+/** Décode les entités HTML en UN seul passage : « &amp;lt; » donne « &lt; », pas « < ». */
+function decodeEntities(text) {
+  return String(text).replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]{1,9}));/gi, (all, hex, dec, name) => {
+    if (name) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : all;
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
+  });
+}
+
+const SOFT = '\u0001'; // changement de ligne
+const PARA = '\u0002'; // changement de paragraphe
+
+/** HTML → texte lisible sur plusieurs lignes (paragraphes, listes, tableaux). Un texte sans balise garde ses retours à la ligne. */
 function stripHtml(html) {
-  return String(html || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h\d)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/\n{3,}/g, '\n\n')
+  let s = String(html === null || html === undefined ? '' : html).replace(/\r\n?/g, '\n');
+  if (/<\/?[a-z][^<>]*>|<!--/i.test(s)) {
+    s = s
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<(style|script|head|title|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi, (_all, inner) => `<p>${inner.replace(/\n/g, '<br>')}</p>`)
+      .replace(/\s+/g, ' ') // dans du HTML, les retours à la ligne du code source ne comptent pas
+      // Tableaux : une ligne par rangée, cellules séparées par « | »
+      .replace(/<(t[dh])\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_all, _tag, inner) => `<td>${inner.replace(/<\/?(?:p|div|br|ul|ol|li)\b[^>]*>/gi, ' ')}</td>`)
+      .replace(/<\/td> ?<td>/gi, ' | ')
+      .replace(/<br\b[^>]*> ?/gi, '\n')
+      .replace(/<li\b[^>]*> ?/gi, `${SOFT}• `)
+      .replace(/<\/?(?:div|tr|li|dt|dd|section|article|header|footer|main|aside|figure|figcaption|address|fieldset|legend|center)\b[^>]*>/gi, SOFT)
+      .replace(/<\/?(?:p|h[1-6]|ul|ol|dl|table|blockquote|hr)\b[^>]*>/gi, PARA)
+      .replace(/<[^>]*>/g, '');
+  }
+  return decodeEntities(s)
+    .replace(/[\u00ad\u200b\ufeff]/g, '')
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/•[ \u0001\u0002]+(?=•)/g, '') // puce vide
+    .replace(/•[ \u0001\u0002]+/g, '• ') // puce suivie d'un paragraphe
+    .replace(/[ \t]*[\n\u0001\u0002][\s\u0001\u0002]*/g, (run) => {
+      if (run.includes(PARA) || /\u0001[^\n]*\n/.test(run) || run.split('\n').length > 2) return '\n\n';
+      return '\n';
+    })
     .trim();
 }
 
+/** Texte sur une seule ligne : titres, noms, sujets. */
+function oneLine(html) {
+  return stripHtml(html).replace(/\s+/g, ' ');
+}
+
+/** Coupe un texte trop long (sans couper un emoji en deux) et le signale par « … ». */
+function cut(text, max) {
+  if (text.length <= max) return text;
+  return text.slice(0, max).replace(/[\ud800-\udbff]$/, '').trimEnd() + '…';
+}
+
+/** Liens présents dans un texte HTML : [{ text, url }] (ils seraient perdus en passant au texte simple). */
+function extractLinks(html, max = 30) {
+  const out = [];
+  const seen = new Set();
+  const add = (raw, text) => {
+    let url = decodeEntities(raw || '').trim();
+    if (url.startsWith('//')) url = 'https:' + url;
+    if (!/^(https?:\/\/|mailto:)\S+$/i.test(url) || seen.has(url) || out.length >= max) return;
+    seen.add(url);
+    out.push({ url: ClientLib.stripToken(url), text: cut(oneLine(text), 200) || url });
+  };
+  const s = String(html || '');
+  s.replace(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi, (_all, a, b, c, text) => add(a || b || c, text));
+  s.replace(/<iframe\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (all, a, b) => add(a || b, (/\btitle\s*=\s*"([^"]*)"/i.exec(all) || [])[1] || ''));
+  return out;
+}
+
+/** Images déposées dans un texte (affiches, captures…) → pièces jointes que l'on peut ouvrir. */
+function extractImages(html, max = 10) {
+  const out = [];
+  String(html || '').replace(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (_all, a, b) => {
+    const url = ClientLib.stripToken(decodeEntities(a || b || '').trim());
+    if (!/^https?:\/\/.*\/pluginfile\.php\//i.test(url) || out.length >= max || out.some((x) => x.url === url)) return;
+    out.push({ name: fileNameFromUrl(url) || 'image', url, size: 0, mimetype: 'image/*' });
+  });
+  return out;
+}
+
+function fileNameFromUrl(url) {
+  const last = String(url).split(/[?#]/)[0].split('/').pop();
+  try { return decodeURIComponent(last); } catch { return last; }
+}
+
 function cmidFromUrl(url) {
-  const m = /\/mod\/\w+\/view\.php\?id=(\d+)/.exec(url || '');
+  const m = /\/mod\/\w+\/view\.php\?(?:[^#]*&)?id=(\d+)/.exec(url || '');
   return m ? Number(m[1]) : null;
 }
 
-function normalizeFile(f, client) {
+/** Plus grande date d'une liste (une liste vide donne 0 ; marche aussi avec des milliers d'éléments). */
+function latest(times) {
+  return times.reduce((max, t) => (t > max ? t : max), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Mise en forme
+// ---------------------------------------------------------------------------
+
+function normalizeFile(f) {
   return {
     name: f.filename,
     path: (f.filepath || '/') + f.filename,
     type: f.type, // 'file' | 'url' | 'content'
-    url: f.type === 'url' ? f.fileurl : client.fileUrl(f.fileurl),
+    url: f.type === 'url' ? decodeEntities(f.fileurl || '') : ClientLib.stripToken(f.fileurl),
     size: f.filesize || 0,
     mimetype: f.mimetype || '',
     time: f.timemodified || f.timecreated || 0,
@@ -57,195 +175,461 @@ function normalizeFile(f, client) {
   };
 }
 
-function normalizeModule(m, client) {
+function normalizeModule(m) {
   const files = (m.contents || [])
     .filter((f) => f.type === 'file' || f.type === 'url')
-    // Les pages (mod_page) ont un "index.html" interne qui n'intéresse personne.
-    .filter((f) => !(m.modname === 'page' && f.filename === 'index.html'))
-    .filter((f) => !(m.modname === 'book' && f.filename === 'index.html'))
-    .map((f) => normalizeFile(f, client));
-  const dates = (m.dates || []).map((d) => ({ label: d.label, time: d.timestamp }));
-  return {
+    // Les pages (mod_page) et les livres ont un "index.html" interne qui n'intéresse personne.
+    .filter((f) => !((m.modname === 'page' || m.modname === 'book') && f.filename === 'index.html'))
+    .map((f) => normalizeFile(f));
+  const name = oneLine(m.name) || m.modname;
+  // Lien : Moodle « nettoie » le nom (ponctuation retirée) → on affiche celui de l'activité (le chemin, lui, sert d'identifiant)
+  for (const f of files) if (f.type === 'url') f.name = name;
+  const out = {
     id: m.id,
-    name: m.name,
+    name,
     modname: m.modname,
     url: m.url || null,
-    description: stripHtml(m.description).slice(0, 600),
+    description: cut(stripHtml(m.description), 1000),
     visible: m.uservisible !== false,
-    availability: m.availabilityinfo ? stripHtml(m.availabilityinfo) : null,
+    availability: m.availabilityinfo ? oneLine(m.availabilityinfo) : null,
     completion: m.completiondata ? m.completiondata.state : null,
-    dates,
+    // « Ouvert le : » → « Ouvert le » (l'interface ajoute sa propre ponctuation)
+    dates: (m.dates || []).filter((d) => d.timestamp).map((d) => ({ label: oneLine(d.label).replace(/\s*:$/, ''), time: d.timestamp })),
     files,
-    lastModified: m.contentsinfo?.lastmodified || Math.max(0, ...files.map((f) => f.time)),
+    lastModified: (m.contentsinfo && m.contentsinfo.lastmodified) || latest(files.map((f) => f.time)),
   };
+  const links = extractLinks(m.description, 10);
+  if (links.length) out.links = links;
+  return out;
 }
 
-function normalizeCourse(c, contents, client) {
-  const sections = (contents || []).map((s) => ({
-    id: s.id,
-    name: s.name || `Section ${s.section}`,
-    summary: stripHtml(s.summary).slice(0, 400),
-    modules: (s.modules || []).filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m, client)),
-  }));
+/** Moodle 4.5+ : une « sous-section » est renvoyée à part, à la fin → on la remet juste après sa section mère. */
+function orderSections(list) {
+  const children = new Map(list.filter((s) => s.component === 'mod_subsection').map((s) => [s.id, s]));
+  if (!children.size) return list;
+  const out = [];
+  const done = new Set();
+  const push = (s, parent) => {
+    if (done.has(s.id)) return;
+    done.add(s.id);
+    out.push(parent && parent.name ? { ...s, name: `${parent.name} › ${s.name || ''}` } : s);
+    for (const m of s.modules || []) {
+      if (m.modname !== 'subsection') continue;
+      let id = null;
+      try { id = Number(JSON.parse(m.customdata).sectionid); } catch { /* format inconnu */ }
+      if (children.has(id)) push(children.get(id), s);
+    }
+  };
+  list.filter((s) => !children.has(s.id)).forEach((s) => push(s));
+  list.forEach((s) => push(s));
+  return out;
+}
+
+function normalizeSections(contents) {
+  return orderSections(contents || []).map((s) => {
+    const out = {
+      id: s.id,
+      name: oneLine(s.name) || `Section ${s.section}`,
+      summary: cut(stripHtml(s.summary), 1500),
+      modules: (s.modules || []).filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m)),
+    };
+    const links = extractLinks(s.summary, 10);
+    if (links.length) out.links = links;
+    return out;
+  });
+}
+
+/** Fiche d'un cours (sans son contenu). */
+function courseInfo(c) {
   return {
     id: c.id,
-    fullname: stripHtml(c.displayname || c.fullname),
-    shortname: c.shortname,
-    summary: stripHtml(c.summary).slice(0, 500),
+    fullname: oneLine(c.displayname || c.fullname),
+    shortname: oneLine(c.shortname),
+    summary: cut(stripHtml(c.summary), 500),
     progress: typeof c.progress === 'number' ? Math.round(c.progress) : null,
     lastaccess: c.lastaccess || 0,
     favourite: !!c.isfavourite,
     hidden: !!c.hidden,
     startdate: c.startdate || 0,
     enddate: c.enddate || 0,
-    sections,
-    announcements: [],
-    grades: [],
-    courseGrade: null,
   };
 }
 
-/** Récupère toutes les données Moodle. `onProgress(texte, ratio)` sert à la barre de progression. */
-async function fetchEverything(client, { onProgress = () => {}, now = Math.floor(Date.now() / 1000) } = {}) {
-  onProgress('Profil…', 0.02);
-  const info = await client.call('core_webservice_get_site_info');
-  const userid = info.userid;
+function normalizeCourse(c, contents) {
+  return { ...courseInfo(c), sections: normalizeSections(contents), announcements: [], grades: [], courseGrade: null };
+}
 
-  onProgress('Liste des cours…', 0.05);
-  const rawCourses = await client.call('core_enrol_get_users_courses', { userid });
+/**
+ * Noms lisibles. Beaucoup d'établissements mettent un code devant le nom (« 123456.7.8901 - Algèbre ») :
+ *  - `title` : le nom sans ce code (le code reste ajouté si deux cours portent le même nom) ;
+ *  - `tag`   : nom court pour les étiquettes et les notifications (« INF301 », sinon le nom sans code).
+ */
+function nameCourses(courses) {
+  const parts = courses.map((c) => {
+    const m = /^(\d[\d./_-]{4,})\s*[-–—:|]\s*(\S.*)$/.exec(c.fullname);
+    return m ? { code: m[1].replace(/[-./_]+$/, ''), title: m[2] } : { code: '', title: c.fullname };
+  });
+  const seen = new Map();
+  for (const p of parts) seen.set(p.title, (seen.get(p.title) || 0) + 1);
+  courses.forEach((c, i) => {
+    const { code, title } = parts[i];
+    const twin = seen.get(title) > 1;
+    c.title = twin && code ? `${title} (${code})` : title;
+    c.tag = c.shortname && c.shortname.length <= 16 ? c.shortname : c.title;
+  });
+  return courses;
+}
 
-  let doneCount = 0;
-  const courses = await mapLimit(rawCourses, 4, async (c) => {
-    const contents = await client.tryCall('core_course_get_contents', { courseid: c.id }, []);
-    const course = normalizeCourse(c, contents, client);
-    const gradeItems = await client.tryCall('gradereport_user_get_grade_items', { courseid: c.id, userid }, null);
-    const items = gradeItems?.usergrades?.[0]?.gradeitems || [];
-    course.grades = items
-      .filter((g) => g.itemtype !== 'course' && g.itemtype !== 'category')
-      .filter((g) => g.graderaw !== null && g.graderaw !== undefined)
-      .map((g) => ({
+function normalizeGrades(items) {
+  const list = (items || [])
+    .filter((g) => g.itemtype !== 'course' && g.itemtype !== 'category')
+    .filter((g) => g.graderaw !== null && g.graderaw !== undefined)
+    .map((g) => {
+      const grade = oneLine(g.gradeformatted); // Moodle y met parfois une icône (« ✓ Réussi »)
+      const isNumber = /^-?\d+(?:[.,]\d+)?$/.test(grade);
+      const percentage = oneLine(g.percentageformatted);
+      return {
         id: g.id,
-        name: stripHtml(g.itemname) || 'Note',
-        grade: g.gradeformatted,
-        max: g.grademax,
-        percentage: g.percentageformatted,
-        feedback: stripHtml(g.feedback).slice(0, 400),
+        name: oneLine(g.itemname) || '—',
+        grade,
+        // « / 100 » n'a pas de sens pour une lettre, une mention ou un pourcentage
+        max: isNumber && Number(g.grademax) > 0 ? Number(g.grademax) : null,
+        percentage: percentage && percentage !== '-' && percentage !== grade ? percentage : null,
+        feedback: cut(stripHtml(g.feedback), 3000),
         time: g.gradedategraded || g.gradedatesubmitted || 0,
         moduleId: g.cmid || null,
-      }));
-    const total = items.find((g) => g.itemtype === 'course');
-    if (total && total.gradeformatted && total.gradeformatted !== '-') course.courseGrade = total.gradeformatted;
+      };
+    });
+  const total = (items || []).find((g) => g.itemtype === 'course');
+  const totalText = total ? oneLine(total.gradeformatted) : '';
+  return { grades: list, courseGrade: totalText && totalText !== '-' ? totalText : null };
+}
+
+function normalizeAnnouncement(d, forum) {
+  const attachments = (d.attachments || []).map((a) => ({ name: a.filename, url: ClientLib.stripToken(a.fileurl), size: a.filesize || 0, mimetype: a.mimetype || '' }));
+  for (const img of extractImages(d.message)) if (!attachments.some((a) => a.url === img.url || a.name === img.name)) attachments.push(img);
+  return {
+    id: d.discussion || d.id,
+    forumId: forum.id,
+    subject: oneLine(d.subject || d.name),
+    message: cut(stripHtml(d.message), 12000),
+    links: extractLinks(d.message),
+    author: oneLine(d.userfullname),
+    authorPicture: ClientLib.stripToken(d.userpictureurl) || null,
+    // Une annonce peut être programmée : elle compte à partir du moment où elle devient visible
+    time: latest([d.created || 0, d.timestart || 0]) || d.timemodified || d.modified || 0,
+    attachments,
+  };
+}
+
+function normalizeDeadline(e, now) {
+  const time = e.timesort || e.timestart;
+  return {
+    id: e.id,
+    name: oneLine(e.activityname || e.name),
+    title: oneLine(e.name),
+    courseId: (e.course && e.course.id) || e.courseid,
+    courseName: e.course ? oneLine(e.course.fullname) : '',
+    time,
+    modname: e.modulename,
+    url: (e.action && e.action.url) || e.url,
+    actionName: e.action ? oneLine(e.action.name) || null : null,
+    actionable: e.action ? !!e.action.actionable : false,
+    overdue: time < now,
+    cmid: cmidFromUrl(e.url),
+  };
+}
+
+function normalizeNotification(n) {
+  const subject = oneLine(n.subject);
+  const small = stripHtml(n.smallmessage);
+  // Souvent le « petit message » répète le titre : le message complet est alors plus utile
+  const text = small && oneLine(small) !== subject ? small : stripHtml(n.fullmessage);
+  return {
+    id: n.id,
+    subject: subject || cut(oneLine(text), 120),
+    text: oneLine(text) === subject ? '' : cut(text, 500),
+    url: n.contexturl ? decodeEntities(n.contexturl) : null,
+    time: n.timecreated,
+    component: n.component,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Récupération
+// ---------------------------------------------------------------------------
+
+/**
+ * Cours « en sommeil » : terminé depuis longtemps, sans rien de nouveau ni visite récente. Un étudiant en garde
+ * vite des dizaines ; les revérifier tous à chaque fois prend du temps, de la batterie et du forfait.
+ * On ne les revérifie donc que toutes les `maxAge` secondes.
+ */
+function isDormant(c, snapshot, now, maxAge) {
+  if (!snapshot || !maxAge) return false;
+  const checked = snapshot[`C:${c.id}`];
+  if (!(checked > 1) || now - checked >= maxAge || !snapshot[`A:${c.id}`] || !snapshot[`G:${c.id}`]) return false;
+  const ended = c.enddate ? c.enddate < now - 30 * DAY : c.startdate > 0 && c.startdate < now - 200 * DAY;
+  return ended && (snapshot[`l:${c.id}`] || 0) < now - 60 * DAY && !(c.lastaccess > now - 14 * DAY);
+}
+
+/**
+ * Récupère toutes les données Moodle.
+ * @param {object} client  MoodleClient (ou le faux client de la démo)
+ * @param {object} [o]
+ * @param {(étape:string, ratio:number, détail?:{done,total})=>void} [o.onProgress]  barre de progression
+ * @param {number} [o.now]
+ * @param {object|null} [o.prev]      données précédentes : réutilisées pour ce qui n'a pas pu être vérifié
+ * @param {object|null} [o.snapshot]  instantané précédent (pour repérer les cours en sommeil)
+ * @param {number} [o.dormantMaxAge]  0 : tous les cours sont vérifiés à chaque fois
+ * @returns données ; `failed` liste ce qui n'a pas pu être vérifié (panne passagère), et chaque cours indique
+ *          dans `missing` les parties totalement inconnues ('C' contenu, 'A' annonces, 'G' notes)
+ */
+async function fetchEverything(client, { onProgress = () => {}, now = Math.floor(Date.now() / 1000), prev = null, snapshot = null, dormantMaxAge = 0 } = {}) {
+  const failed = [];
+  let streak = 0;
+
+  /** Appel tolérant : une panne passagère est retentée une fois, puis signalée. Jamais d'exception sauf session expirée ou Moodle en panne. */
+  const attempt = async (fn, args, part) => {
+    for (let tries = 1; ; tries++) {
+      try {
+        const value = await client.call(fn, args);
+        streak = 0;
+        return { ok: true, value };
+      } catch (e) {
+        if (ClientLib.isAuthError(e)) throw e;
+        if (!ClientLib.isTransientError(e)) return { ok: false };
+        if (tries < 2 && e.code !== 'timeout') {
+          const wait = client.retryDelay === undefined ? 700 : client.retryDelay;
+          if (wait && typeof setTimeout === 'function') await new Promise((r) => { setTimeout(r, wait); });
+          continue;
+        }
+        failed.push(part);
+        if (++streak >= MAX_FAILURES) throw e; // rien n'est enregistré : l'affichage garde les données précédentes
+        return { ok: false, transient: true };
+      }
+    }
+  };
+  /** Comme client.call, avec un second essai si la panne est passagère (appels sans lesquels rien n'est possible). */
+  const required = async (fn, args) => {
+    try {
+      return await client.call(fn, args);
+    } catch (e) {
+      if (ClientLib.isAuthError(e) || !ClientLib.isTransientError(e) || e.code === 'timeout') throw e;
+      return client.call(fn, args);
+    }
+  };
+
+  onProgress('profile', 0.02);
+  const info = await required('core_webservice_get_site_info');
+  const userid = info.userid;
+  const sameUser = prev && prev.site && prev.site.user && prev.site.user.id === userid;
+  const known = new Map(sameUser ? prev.courses.map((c) => [c.id, c]) : []);
+
+  onProgress('courses', 0.05);
+  const rawCourses = (await required('core_enrol_get_users_courses', { userid })) || [];
+
+  let doneCount = 0;
+  const courses = await mapLimit(rawCourses, PARALLEL, async (c) => {
+    const before = known.get(c.id) || null;
+    let course;
+    if (isDormant(c, snapshot, now, dormantMaxAge)) {
+      course = before
+        ? { ...before, ...courseInfo(c), dormant: true }
+        : { ...normalizeCourse(c, []), dormant: true, missing: ['C', 'A', 'G'] };
+    } else {
+      course = normalizeCourse(c, []);
+      const missing = [];
+      const contents = await attempt('core_course_get_contents', { courseid: c.id }, `contents:${c.id}`);
+      if (contents.ok) {
+        course.sections = normalizeSections(contents.value);
+        course.checkedAt = now;
+      } else if (contents.transient && before) {
+        course.sections = before.sections;
+        course.checkedAt = before.checkedAt;
+      } else missing.push('C');
+
+      const grades = await attempt('gradereport_user_get_grade_items', { courseid: c.id, userid }, `grades:${c.id}`);
+      if (grades.ok) {
+        const report = grades.value && grades.value.usergrades && grades.value.usergrades[0];
+        Object.assign(course, normalizeGrades(report && report.gradeitems));
+      } else if (grades.transient && before) {
+        course.grades = before.grades;
+        course.courseGrade = before.courseGrade;
+      } else missing.push('G');
+      if (missing.length) course.missing = missing;
+    }
     doneCount++;
-    onProgress(`Cours ${doneCount}/${rawCourses.length} : ${course.fullname}`, 0.08 + 0.7 * (doneCount / Math.max(1, rawCourses.length)));
+    onProgress('courses', 0.08 + 0.7 * (doneCount / rawCourses.length), { done: doneCount, total: rawCourses.length });
     return course;
   });
+  nameCourses(courses);
 
-  // Annonces (forums de type « news »)
-  onProgress('Annonces…', 0.8);
-  const courseIds = courses.map((c) => c.id);
-  const forums = courseIds.length ? await client.tryCall('mod_forum_get_forums_by_courses', { courseids: courseIds }, []) : [];
-  const newsForums = (forums || []).filter((f) => f.type === 'news');
-  await mapLimit(newsForums, 4, async (f) => {
-    let res = await client.tryCall('mod_forum_get_forum_discussions', { forumid: f.id, sortorder: 3, page: 0, perpage: 15 }, null);
-    if (!res) res = await client.tryCall('mod_forum_get_forum_discussions_paginated', { forumid: f.id, sortby: 'timemodified', sortdirection: 'DESC', page: 0, perpage: 15 }, null);
-    const course = courses.find((c) => c.id === f.course);
-    if (!course || !res) return;
-    course.announcements = (res.discussions || []).map((d) => ({
-      id: d.discussion || d.id,
-      subject: d.subject || d.name,
-      message: stripHtml(d.message).slice(0, 4000),
-      author: d.userfullname,
-      authorPicture: d.userpictureurl,
-      time: d.created || d.timemodified || d.modified,
-      attachments: (d.attachments || []).map((a) => ({ name: a.filename, url: client.fileUrl(a.fileurl), size: a.filesize, mimetype: a.mimetype })),
-    }));
-  });
+  // Annonces (forums de type « news » ; un cours peut en avoir plusieurs)
+  onProgress('announcements', 0.8);
+  const awake = courses.filter((c) => !c.dormant);
+  const byId = new Map(awake.map((c) => [c.id, c]));
+  const keepAnnouncements = (course, transient) => {
+    const before = known.get(course.id);
+    if (transient && before) course.announcements = before.announcements || [];
+    else course.missing = [...(course.missing || []), 'A'];
+  };
+  const forums = awake.length ? await attempt('mod_forum_get_forums_by_courses', { courseids: awake.map((c) => c.id) }, 'forums') : { ok: true, value: [] };
+  if (!forums.ok) awake.forEach((c) => keepAnnouncements(c, forums.transient));
+  else {
+    const news = (forums.value || []).filter((f) => f.type === 'news' && f.numdiscussions !== 0 && byId.has(f.course));
+    let legacyApi = false; // Moodle < 3.7 : ancienne fonction
+    const results = await mapLimit(news, PARALLEL, async (f) => {
+      if (!legacyApi) {
+        const r = await attempt('mod_forum_get_forum_discussions', { forumid: f.id, sortorder: 3, page: 0, perpage: NEWS_PER_FORUM }, `forum:${f.id}`);
+        if (r.ok || r.transient) return r;
+      }
+      const old = await attempt('mod_forum_get_forum_discussions_paginated', { forumid: f.id, sortby: 'timemodified', sortdirection: 'DESC', page: 0, perpage: NEWS_PER_FORUM }, `forum:${f.id}`);
+      if (old.ok) legacyApi = true;
+      return old;
+    });
+    const broken = new Map(); // cours dont au moins un forum n'a pas répondu
+    news.forEach((f, i) => { if (!results[i].ok) broken.set(f.course, broken.get(f.course) || !!results[i].transient); });
+    broken.forEach((transient, id) => keepAnnouncements(byId.get(id), transient));
+    news.forEach((f, i) => {
+      if (broken.has(f.course)) return;
+      const course = byId.get(f.course);
+      course.announcements = course.announcements.concat((results[i].value && results[i].value.discussions || []).map((d) => normalizeAnnouncement(d, f)));
+    });
+    for (const c of awake) if (!broken.has(c.id)) c.announcements.sort((a, b) => b.time - a.time);
+  }
 
   // Échéances (devoirs, quiz…)
-  onProgress('Échéances…', 0.88);
-  const events = await client.tryCall('core_calendar_get_action_events_by_timesort', { timesortfrom: now - 7 * DAY, limitnum: 50 }, { events: [] });
-  const deadlines = (events?.events || []).map((e) => ({
-    id: e.id,
-    name: e.activityname || e.name,
-    title: e.name,
-    courseId: e.course?.id || e.courseid,
-    courseName: e.course ? stripHtml(e.course.fullname) : '',
-    time: e.timesort || e.timestart,
-    modname: e.modulename,
-    url: e.action?.url || e.url,
-    actionName: e.action?.name || null,
-    actionable: e.action ? !!e.action.actionable : false,
-    overdue: (e.timesort || e.timestart) < now,
-    cmid: e.cmid || cmidFromUrl(e.url),
-  }));
+  onProgress('deadlines', 0.88);
+  const events = await attempt('core_calendar_get_action_events_by_timesort', { timesortfrom: now - 7 * DAY, limitnum: 50 }, 'deadlines');
+  const deadlines = events.ok
+    ? ((events.value && events.value.events) || []).map((e) => normalizeDeadline(e, now))
+    : events.transient && sameUser ? (prev.deadlines || []).map((d) => ({ ...d, overdue: d.time < now })) : [];
 
-  // Notifications (hors forums, déjà couverts par les annonces)
-  onProgress('Notifications…', 0.94);
-  const notifRes = await client.tryCall('message_popup_get_popup_notifications', { useridto: userid, limit: 40, offset: 0, newestfirst: 1 }, null);
-  const notifications = (notifRes?.notifications || [])
-    .filter((n) => n.component !== 'mod_forum')
-    .map((n) => ({
-      id: n.id,
-      subject: stripHtml(n.subject),
-      text: stripHtml(n.smallmessage || n.fullmessage).slice(0, 500),
-      url: n.contexturl || null,
-      time: n.timecreated,
-      component: n.component,
-    }));
+  // Notifications Moodle
+  onProgress('notifications', 0.94);
+  const popup = await attempt('message_popup_get_popup_notifications', { useridto: userid, limit: NOTIFICATIONS_MAX, offset: 0, newestfirst: 1 }, 'notifications');
+  let notifications;
+  let notificationTimes; // toutes les notifications reçues, y compris celles qui ne sont pas affichées
+  if (popup.ok) {
+    const all = ((popup.value && popup.value.notifications) || []).map(normalizeNotification);
+    notificationTimes = Object.fromEntries(all.map((n) => [n.id, n.time]));
+    const announced = new Set();
+    const courseOf = new Map();
+    for (const c of courses) {
+      for (const a of c.announcements) announced.add(String(a.id));
+      for (const s of c.sections) for (const m of s.modules) courseOf.set(m.id, c.id);
+    }
+    notifications = all
+      // Les messages d'un forum « Annonces » sont déjà dans les annonces ; ceux des autres forums, non.
+      .filter((n) => !(n.component === 'mod_forum' && announced.has((/[?&]d=(\d+)/.exec(n.url || '') || [])[1])))
+      .map((n) => ({ ...n, courseId: courseOf.get(cmidFromUrl(n.url)) || null }));
+  } else {
+    const keep = popup.transient && sameUser;
+    notifications = (keep && prev.notifications) || [];
+    notificationTimes = (keep && prev.notificationTimes) || {};
+  }
 
   return {
     site: {
-      name: stripHtml(info.sitename),
+      name: oneLine(info.sitename),
       url: info.siteurl,
       release: info.release,
-      user: { id: userid, fullname: info.fullname, firstname: info.firstname, picture: info.userpictureurl },
+      user: { id: userid, fullname: oneLine(info.fullname), firstname: oneLine(info.firstname), picture: ClientLib.stripToken(info.userpictureurl) },
     },
     courses,
     deadlines,
     notifications,
+    notificationTimes,
+    notificationsKnown: popup.ok || (!!sameUser && !!popup.transient),
+    failed,
   };
 }
 
-/** Construit l'instantané (ce qui existe actuellement) utilisé pour la comparaison. */
-function buildSnapshot(data) {
-  const snap = {};
+// ---------------------------------------------------------------------------
+// Comparaison avec la synchronisation précédente
+// ---------------------------------------------------------------------------
+
+/**
+ * Construit l'instantané (ce qui existe actuellement) utilisé pour la comparaison suivante.
+ *   m:<module> 1 (visible) ou 0 (verrouillé) · f:<module>:<chemin> date · d:<annonce> date · g:<cours>:<note> valeur · n:<notification> date
+ *   C: / A: / G:<cours>  « contenu / annonces / notes déjà vus » (C: contient la date de vérification)
+ *   l:<cours> date du dernier changement · o:<forum>, on : plus ancien élément visible quand la liste est pleine
+ * `prevSnap` : si une partie n'a pas pu être vérifiée, on garde ce qu'on savait d'elle.
+ */
+function buildSnapshot(data, prevSnap = null) {
+  const incomplete = data.courses.some((c) => c.missing && c.missing.length) || data.notificationsKnown === false;
+  const snap = incomplete && prevSnap ? { ...prevSnap } : {};
+  const wasKnown = (key) => !!prevSnap && (!prevSnap.v || key in prevSnap);
+  const mark = (c, part, value) => {
+    const key = `${part}:${c.id}`;
+    if (!c.missing || !c.missing.includes(part)) snap[key] = value;
+    else if (wasKnown(key)) snap[key] = (prevSnap && prevSnap[key]) || 1;
+    else delete snap[key];
+  };
   for (const c of data.courses) {
+    const times = [];
     for (const s of c.sections) {
       for (const m of s.modules) {
-        snap[`m:${m.id}`] = 1;
+        snap[`m:${m.id}`] = m.visible ? 1 : 0;
+        times.push(m.lastModified || 0);
+        if (!m.visible) continue; // ses fichiers seront « nouveaux » quand il s'ouvrira
         for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
       }
     }
-    for (const a of c.announcements) snap[`d:${a.id}`] = a.time;
-    for (const g of c.grades) snap[`g:${c.id}:${g.id}`] = String(g.grade);
+    const forums = new Map();
+    for (const a of c.announcements) {
+      snap[`d:${a.id}`] = a.time;
+      times.push(a.time || 0);
+      if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a.time]);
+    }
+    forums.forEach((list, id) => { if (list.length >= NEWS_PER_FORUM) snap[`o:${id}`] = Math.min(...list); else delete snap[`o:${id}`]; });
+    for (const g of c.grades) {
+      snap[`g:${c.id}:${g.id}`] = String(g.grade);
+      times.push(g.time || 0);
+    }
+    mark(c, 'C', c.checkedAt || 1);
+    mark(c, 'A', 1);
+    mark(c, 'G', 1);
+    if (!c.missing) snap[`l:${c.id}`] = latest(times);
   }
-  for (const n of data.notifications) snap[`n:${n.id}`] = n.time;
+  const times = { ...(data.notificationTimes || {}) };
+  for (const n of data.notifications) times[n.id] = n.time;
+  for (const [id, time] of Object.entries(times)) snap[`n:${id}`] = time;
+  if (data.notificationsKnown !== false || wasKnown('N')) snap.N = 1;
+  if (data.notificationsKnown !== false) {
+    if (Object.keys(times).length >= NOTIFICATIONS_MAX) snap.on = Math.min(...Object.values(times)); else delete snap.on;
+  }
+  snap.v = SNAPSHOT_VERSION;
   return snap;
 }
 
 /**
  * Compare la nouvelle récupération avec l'instantané précédent et renvoie les nouveaux éléments du fil.
+ * Un cours (ou une partie d'un cours) jamais vu est traité comme une 1re synchro : seul le contenu récent est « nouveau ».
  * @param {object} data      résultat de fetchEverything
  * @param {object|null} prevSnap  instantané précédent (null à la toute 1re synchro)
  * @param {number} prevSyncTime   date (s) de la synchro précédente
  */
 function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000)) {
-  const first = !prevSnap;
+  const isFirst = (key) => !prevSnap || (!!prevSnap.v && !(key in prevSnap)); // instantané d'une ancienne version : tout est connu
   const recent = (t) => t && t >= now - FIRST_SYNC_WINDOW;
   // Date affichée : la vraie date si elle est postérieure à la dernière synchro, sinon la date de détection.
-  const when = (t) => (first ? t : t && t > prevSyncTime ? Math.min(t, now) : now);
+  const when = (t, first) => (first ? Math.min(t, now) : t && t > prevSyncTime ? Math.min(t, now) : now);
+  // Même contenu → même identifiant, quel que soit l'endroit (page, tâche de fond) ou le moment de la détection
+  const fingerprint = (files) => notificationId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
   const items = [];
 
   for (const c of data.courses) {
+    const firstContents = isFirst(`C:${c.id}`);
     for (const s of c.sections) {
       for (const m of s.modules) {
         if (!m.visible) continue;
-        const moduleKnown = !first && prevSnap[`m:${m.id}`];
+        const moduleKnown = !firstContents && prevSnap[`m:${m.id}`];
         const newFiles = [];
         const updatedFiles = [];
         for (const f of m.files) {
           const key = `f:${m.id}:${f.path}`;
-          if (first) {
+          if (firstContents) {
             if (recent(f.time)) newFiles.push(f);
           } else if (!(key in prevSnap)) {
             newFiles.push(f);
@@ -254,34 +638,44 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
           }
         }
         const base = { courseId: c.id, sectionId: s.id, sectionName: s.name, moduleId: m.id, modname: m.modname, title: m.name, url: m.url };
-        if (!first && !moduleKnown) {
+        if (!firstContents && !moduleKnown) {
           items.push({ ...base, key: `m:${m.id}`, type: 'new_module', files: m.files, time: when(m.lastModified) });
-        } else if (newFiles.length) {
+          continue;
+        }
+        if (newFiles.length) {
           // 1re synchro : un module dont TOUS les fichiers sont récents est présenté comme « ajouté »
-          const type = first && newFiles.length === m.files.length ? 'new_module' : 'new_files';
-          items.push({ ...base, key: `nf:${m.id}:${now}`, type, files: newFiles, time: when(Math.max(...newFiles.map((f) => f.time))) });
+          const type = firstContents && newFiles.length === m.files.length ? 'new_module' : 'new_files';
+          items.push({ ...base, key: `nf:${m.id}:${fingerprint(newFiles)}`, type, files: newFiles, time: when(latest(newFiles.map((f) => f.time)), firstContents) });
         }
         if (updatedFiles.length) {
-          items.push({ ...base, key: `uf:${m.id}:${now}`, type: 'updated_files', files: updatedFiles, time: when(Math.max(...updatedFiles.map((f) => f.time))) });
+          items.push({ ...base, key: `uf:${m.id}:${fingerprint(updatedFiles)}`, type: 'updated_files', files: updatedFiles, time: when(latest(updatedFiles.map((f) => f.time))) });
         }
       }
     }
 
+    const firstNews = isFirst(`A:${c.id}`);
     for (const a of c.announcements) {
-      const isNew = first ? recent(a.time) : !(`d:${a.id}` in prevSnap);
-      if (isNew) items.push({ key: `d:${a.id}`, type: 'announcement', courseId: c.id, announcementId: a.id, title: a.subject, text: a.message.slice(0, 300), author: a.author, time: when(a.time) });
+      // Plus ancienne que tout ce qu'on voyait : elle remonte juste parce qu'une autre a été supprimée
+      const resurfaced = !firstNews && prevSnap[`o:${a.forumId}`] && a.time < prevSnap[`o:${a.forumId}`];
+      const isNew = firstNews ? recent(a.time) : !(`d:${a.id}` in prevSnap) && !resurfaced;
+      if (isNew) items.push({ key: `d:${a.id}`, type: 'announcement', courseId: c.id, announcementId: a.id, title: a.subject, text: cut(a.message, 400), author: a.author, time: when(a.time, firstNews) });
     }
 
+    const firstGrades = isFirst(`G:${c.id}`);
     for (const g of c.grades) {
       const key = `g:${c.id}:${g.id}`;
-      const isNew = first ? recent(g.time) : !(key in prevSnap) || prevSnap[key] !== String(g.grade);
-      if (isNew) items.push({ key: `${key}:${g.grade}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, time: when(g.time) });
+      // oneLine : les anciens instantanés contenaient la note avec son HTML
+      const isNew = firstGrades ? recent(g.time) : !(key in prevSnap) || oneLine(prevSnap[key]) !== String(g.grade);
+      if (isNew) items.push({ key: `${key}:${g.grade}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, time: when(g.time, firstGrades) });
     }
   }
 
+  const firstNotifications = isFirst('N');
   for (const n of data.notifications) {
-    const isNew = first ? recent(n.time) : !(`n:${n.id}` in prevSnap);
-    if (isNew) items.push({ key: `n:${n.id}`, type: 'notification', title: n.subject, text: n.text, url: n.url, time: when(n.time) });
+    // Plus ancienne que ce qu'on voyait (ou ignorée par les anciennes versions de l'appli) : déjà passée
+    const old = !firstNotifications && (prevSnap.on ? n.time < prevSnap.on : !prevSnap.v && n.time <= prevSyncTime);
+    const isNew = firstNotifications ? recent(n.time) : !(`n:${n.id}` in prevSnap) && !old;
+    if (isNew) items.push({ key: `n:${n.id}`, type: 'notification', courseId: n.courseId || undefined, title: n.subject, text: n.text, url: n.url, time: when(n.time, firstNotifications) });
   }
 
   return items.map((it) => ({ ...it, id: it.key, read: false, detectedAt: now }));
@@ -293,6 +687,32 @@ function mergeFeed(feed, newItems) {
   const merged = [...newItems.filter((i) => !seen.has(i.id)), ...feed];
   merged.sort((a, b) => b.time - a.time);
   return merged.slice(0, FEED_MAX);
+}
+
+/** Élément du fil enregistré par une ancienne version : textes encore en HTML, jeton dans l'adresse des fichiers. */
+function upgradeFeedItem(i) {
+  const out = { ...i };
+  for (const k of ['title', 'sectionName', 'author', 'grade']) if (typeof out[k] === 'string') out[k] = oneLine(out[k]);
+  if (out.type === 'grade' && !/^-?\d+(?:[.,]\d+)?$/.test(out.grade || '')) out.max = null;
+  if (Array.isArray(out.files)) out.files = out.files.map((f) => ({ ...f, url: ClientLib.stripToken(f.url) }));
+  return out;
+}
+
+/**
+ * Tout ce qu'il faut enregistrer après une récupération. Fonction pure, commune à toutes les versions de l'appli.
+ * @param {object} data    résultat de fetchEverything
+ * @param {{data?,snapshot?,feed?,lastSync?}} before  ce qui est enregistré actuellement
+ */
+function applySync(data, before, now = Math.floor(Date.now() / 1000)) {
+  const old = before || {};
+  const oldUser = old.data && old.data.site && old.data.site.user ? old.data.site.user.id : undefined;
+  const otherUser = oldUser !== undefined && oldUser !== data.site.user.id; // un autre compte s'est connecté sur le même site
+  const prevSnap = (!otherUser && old.snapshot) || null;
+  let feed = (!otherUser && old.feed) || [];
+  if (prevSnap && !prevSnap.v) feed = feed.map(upgradeFeedItem);
+  const seen = new Set(feed.map((i) => i.id));
+  const newItems = diff(data, prevSnap, prevSnap ? old.lastSync || 0 : 0, now).filter((i) => !seen.has(i.id));
+  return { data, snapshot: buildSnapshot(data, prevSnap), feed: mergeFeed(feed, newItems), lastSync: now, newItems, first: !prevSnap, otherUser };
 }
 
 // ---------------------------------------------------------------------------
@@ -311,7 +731,7 @@ const NT = {
     today: (h) => `aujourd’hui à ${h}`, tomorrow: (h) => `demain à ${h}`, date: (day, d, m, h) => `${day} ${d} ${m} à ${h}`,
     hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
     newFolder: 'Nouveau dossier', newFile: 'Nouveau fichier', newActivity: 'Nouvelle activité',
-    newFiles: (n) => (n > 1 ? `${n} nouveaux fichiers` : 'Nouveau fichier'), updated: 'Fichier mis à jour',
+    newFiles: (n) => (n > 1 ? `${n} nouveaux fichiers` : 'Nouveau fichier'), updated: (n) => (n > 1 ? `${n} fichiers mis à jour` : 'Fichier mis à jour'),
     announcement: 'Annonce', grade: 'Nouvelle note', many: (c, n) => `${c} : ${n} nouveautés`, others: (n) => `Et ${n} autres cours mis à jour`,
     due: (left, when, course) => `À rendre dans ${left} (${when})${course ? ' · ' + course : ''}`,
   },
@@ -321,7 +741,7 @@ const NT = {
     today: (h) => `today at ${h}`, tomorrow: (h) => `tomorrow at ${h}`, date: (day, d, m, h) => `${day} ${d} ${m} at ${h}`,
     hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
     newFolder: 'New folder', newFile: 'New file', newActivity: 'New activity',
-    newFiles: (n) => (n > 1 ? `${n} new files` : 'New file'), updated: 'File updated',
+    newFiles: (n) => (n > 1 ? `${n} new files` : 'New file'), updated: (n) => (n > 1 ? `${n} files updated` : 'File updated'),
     announcement: 'Announcement', grade: 'New grade', many: (c, n) => `${c}: ${n} updates`, others: (n) => `And ${n} more courses updated`,
     due: (left, when, course) => `Due in ${left} (${when})${course ? ' · ' + course : ''}`,
   },
@@ -331,7 +751,7 @@ const NT = {
     today: (h) => `היום ב-${h}`, tomorrow: (h) => `מחר ב-${h}`, date: (day, d, m, h) => `${day}, ${d} ${m} ב-${h}`,
     hours: (h, m) => (m ? `${h}:${m} שע׳` : `${h} שע׳`), minutes: (m) => `${m} דק׳`,
     newFolder: 'תיקייה חדשה', newFile: 'קובץ חדש', newActivity: 'פעילות חדשה',
-    newFiles: (n) => (n > 1 ? `${n} קבצים חדשים` : 'קובץ חדש'), updated: 'קובץ עודכן',
+    newFiles: (n) => (n > 1 ? `${n} קבצים חדשים` : 'קובץ חדש'), updated: (n) => (n > 1 ? `${n} קבצים עודכנו` : 'קובץ עודכן'),
     announcement: 'הודעה', grade: 'ציון חדש', many: (c, n) => `${c}: ${n} עדכונים`, others: (n) => `ועוד ${n} קורסים עודכנו`,
     due: (left, when, course) => `להגשה בעוד ${left} (${when})${course ? ' · ' + course : ''}`,
   },
@@ -355,20 +775,22 @@ function describeItem(i, lang) {
   switch (i.type) {
     case 'new_module': return { label: i.modname === 'folder' ? T.newFolder : i.modname === 'resource' ? T.newFile : T.newActivity, text: i.title + (names && i.modname === 'folder' ? ` (${names})` : '') };
     case 'new_files': return { label: T.newFiles(files.length), text: `${names} — ${i.title}` };
-    case 'updated_files': return { label: T.updated, text: `${names} — ${i.title}` };
-    case 'announcement': return { label: T.announcement, text: i.title + (i.text ? ` : ${i.text.slice(0, 120)}` : ''), short: true };
+    case 'updated_files': return { label: T.updated(files.length), text: `${names} — ${i.title}` };
+    case 'announcement': return { label: T.announcement, text: i.title + (i.text ? ` : ${cut(i.text.replace(/\s+/g, ' '), 140)}` : ''), short: true };
     case 'grade': return { label: T.grade, text: `${i.title} : ${i.grade}${i.max ? ' / ' + Number(i.max) : ''}`, short: true };
     default: return { label: 'Moodle', text: i.title };
   }
 }
 
+/** Nom court d'un cours pour une notification ('' si le cours est inconnu). */
+function courseTag(data, courseId) {
+  const c = courseId && ((data && data.courses) || []).find((x) => x.id === courseId);
+  return c ? c.tag || c.shortname || c.fullname : '';
+}
+
 /** Regroupe les nouveautés par cours : une notification par cours (au plus `max`), plus un résumé si besoin. */
 function buildNotifications(items, data, max = 4, lang = 'fr') {
   const T = tx(lang);
-  const courseName = (id) => {
-    const c = (data && data.courses || []).find((x) => x.id === id);
-    return c ? (c.shortname || c.fullname) : 'Moodle';
-  };
   const groups = new Map();
   for (const i of items) {
     const k = i.courseId || 0;
@@ -377,7 +799,7 @@ function buildNotifications(items, data, max = 4, lang = 'fr') {
   }
   const out = [];
   for (const [courseId, list] of groups) {
-    const name = courseId ? courseName(courseId) : 'Moodle';
+    const name = courseTag(data, courseId) || 'Moodle';
     if (list.length === 1) {
       const d = describeItem(list[0], lang);
       out.push({ courseId, title: `${d.label} · ${name}`, body: d.text });
@@ -420,36 +842,34 @@ function formatLeft(seconds, lang) {
 /**
  * Rappels d'échéances : un rappel quand il reste moins de 24 h, un autre quand il reste moins de 2 h.
  * Pensé pour être appelé régulièrement (toutes les 15-30 min) : on envoie le rappel dès qu'on entre
- * dans la fenêtre, et `sent` mémorise ce qui a déjà été envoyé. Un devoir déjà rendu disparaît
- * de la liste des échéances Moodle, donc il ne déclenche plus de rappel.
+ * dans la fenêtre, et `sent` mémorise l'heure d'envoi. Un devoir déjà rendu disparaît de la liste des
+ * échéances Moodle, donc il ne déclenche plus de rappel. Une échéance repoussée a droit à un nouveau rappel.
  * @returns {{ reminders: Array<{key,title,body}>, sent: object }}
  */
 function dueReminders(deadlines, sent, now, data, lang = 'fr') {
   const T = tx(lang);
   const out = [];
   const next = {};
-  const courseName = (d) => {
-    const c = (data && data.courses || []).find((x) => x.id === d.courseId);
-    return c ? (c.shortname || c.fullname) : (d.courseName || '');
-  };
+  // On garde les envois récents même si l'échéance n'est pas dans la liste (panne passagère, devoir rendu puis repris…)
+  for (const [key, time] of Object.entries(sent || {})) if (time > now - 3 * DAY) next[key] = time;
   for (const d of deadlines || []) {
     if (d.actionable === false) continue;
     const left = d.time - now;
     if (left <= 0) continue;
     const k24 = `${d.id}:24`;
     const k2 = `${d.id}:2`;
-    if (sent && sent[k24]) next[k24] = sent[k24];
-    if (sent && sent[k2]) next[k2] = sent[k2];
+    if (d.time - next[k24] > DAY) delete next[k24];
+    if (d.time - next[k2] > 2 * 3600) delete next[k2];
     let which = null;
     if (left <= 2 * 3600 && !next[k2]) which = '2';
-    else if (left <= 24 * 3600 && !next[k24] && !next[k2]) which = '24';
+    else if (left <= DAY && !next[k24] && !next[k2]) which = '24';
     if (!which) continue;
     next[k24] = now;
     if (which === '2') next[k2] = now;
     out.push({
       key: which === '2' ? k2 : k24,
       title: `⏰ ${d.name}`,
-      body: T.due(formatLeft(left, lang), formatDue(d.time, now, lang), courseName(d)),
+      body: T.due(formatLeft(left, lang), formatDue(d.time, now, lang), courseTag(data, d.courseId) || d.courseName || ''),
     });
   }
   return { reminders: out, sent: next };
@@ -463,7 +883,8 @@ function notificationId(str) {
 }
 
 const MoodleSync = {
-  fetchEverything, buildSnapshot, diff, mergeFeed, normalizeCourse, stripHtml, mapLimit,
+  fetchEverything, buildSnapshot, diff, mergeFeed, applySync, mapLimit, isDormant,
+  stripHtml, oneLine, decodeEntities, extractLinks, cut, nameCourses,
   filterForNotification, buildNotifications, dueReminders, formatDue, notificationId, DEFAULT_NOTIFY,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = MoodleSync;

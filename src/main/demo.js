@@ -26,7 +26,7 @@ const TOPICS = {
   106: ['Introduction Scrum', 'User stories', 'Sprints', 'Rétrospectives'],
 };
 
-let cmSeq = 5000;
+let cmSeq = Date.now(); // identifiants jamais réutilisés, même après un redémarrage de la démo
 let extraRound = 0;
 const extras = []; // contenus ajoutés au fil des synchros démo
 

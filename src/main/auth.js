@@ -18,6 +18,9 @@ const { BrowserWindow, session } = require('electron');
 
 const PARTITION = 'persist:moodle';
 const URL_SCHEME = 'moodlemobile';
+// Vrai si la page affichée est une erreur de Moodle (repérée par sa structure ou, à défaut, par son texte)
+const LAUNCH_ERROR = `(() => !document.getElementById('launchapp') && (!!document.querySelector('[data-rel="fatalerror"], .errorbox, .errorcode')
+  || /pluginnotenabledorconfigured|enablewsdescription|n'est pas activ|not enabled/i.test(document.body ? document.body.innerText.slice(0, 2000) : '')))()`;
 
 function decodeTokenUrl(url) {
   // moodlemobile://token=BASE64  (parfois avec un "/" final ou un fragment)
@@ -33,18 +36,18 @@ function moodleSession() {
   return session.fromPartition(PARTITION);
 }
 
-/** Supprime uniquement les cookies du site Moodle (on garde ceux du fournisseur SSO pour la 2FA). */
-async function clearMoodleCookies(siteUrl) {
+/**
+ * Oublie la session Moodle en cours, pour repartir d'une vraie connexion (Moodle l'exige pour délivrer le jeton).
+ * On ne touche à rien d'autre : ni aux cookies de l'établissement, ni à ceux qui évitent de refaire la 2FA.
+ */
+async function clearMoodleSession(siteUrl) {
   const ses = moodleSession();
   const host = new URL(siteUrl).hostname;
   const cookies = await ses.cookies.get({});
   await Promise.all(
     cookies
-      .filter((c) => host === c.domain.replace(/^\./, '') || host.endsWith(c.domain.startsWith('.') ? c.domain : '.' + c.domain))
-      .map((c) => {
-        const url = `http${c.secure ? 's' : ''}://${c.domain.replace(/^\./, '')}${c.path}`;
-        return ses.cookies.remove(url, c.name).catch(() => {});
-      })
+      .filter((c) => c.name.startsWith('MoodleSession') && c.domain.replace(/^\./, '') === host)
+      .map((c) => ses.cookies.remove(`http${c.secure ? 's' : ''}://${host}${c.path}`, c.name).catch(() => {}))
   );
 }
 
@@ -56,7 +59,7 @@ async function clearMoodleCookies(siteUrl) {
  * @param {BrowserWindow} [opts.parent]
  */
 async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
-  await clearMoodleCookies(siteUrl);
+  await clearMoodleSession(siteUrl);
   const ses = moodleSession();
   const passport = crypto.randomBytes(8).toString('hex');
   const base = launchUrl || `${siteUrl}/admin/tool/mobile/launch.php`;
@@ -123,13 +126,12 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
       return { action: 'allow', overrideBrowserWindowOptions: { parent: win, autoHideMenuBar: true, webPreferences: { partition: PARTITION } } };
     });
 
-    // Repérer la page d'erreur Moodle « plugin non configuré » pour donner un message clair.
+    // Page d'erreur de launch.php (application mobile non autorisée) : message clair, quelle que soit la langue du site.
     wc.on('did-finish-load', async () => {
       try {
-        const text = await wc.executeJavaScript('document.body ? document.body.innerText.slice(0, 2000) : ""');
-        if (/pluginnotenabledorconfigured|enablewsdescription|n'est pas activ|not enabled/i.test(text) && wc.getURL().includes('launch.php')) {
-          finish(new Error('[wsDisabled] Ce Moodle n\'autorise pas la connexion par l\'application mobile (services web désactivés).'));
-        }
+        if (!wc.getURL().includes('/admin/tool/mobile/launch.php')) return;
+        const error = await wc.executeJavaScript(LAUNCH_ERROR);
+        if (error) finish(new Error('[wsDisabled] Ce Moodle n\'autorise pas la connexion par l\'application mobile (services web désactivés).'));
       } catch { /* page en cours de navigation */ }
     });
 
@@ -143,17 +145,37 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
   });
 }
 
-/** Ouvre une page Moodle (activité, cours…) dans une fenêtre de l'app, avec la session connectée. */
-function openMoodlePage(url, parent) {
-  const win = new BrowserWindow({
-    width: 1200,
-    height: 850,
-    parent,
-    autoHideMenuBar: true,
-    title: 'Moodle',
-    webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  win.loadURL(url);
+/**
+ * Ouvre une page Moodle (activité, cours…) dans une fenêtre de l'app, avec la session connectée.
+ * Les liens vers d'autres sites s'ouvrent dans le navigateur habituel (`openExternal`).
+ */
+function openMoodlePage(url, openExternal) {
+  const prefs = { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true };
+  const host = new URL(url).host;
+  const win = new BrowserWindow({ width: 1200, height: 850, autoHideMenuBar: true, title: 'Moodle', webPreferences: prefs });
+  const setup = (wc) => {
+    wc.setWindowOpenHandler(({ url: target }) => {
+      let sameSite = false;
+      try { sameSite = new URL(target).host === host; } catch { /* about:blank… */ }
+      if (sameSite || target === 'about:blank' || !target) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: prefs } };
+      openExternal(target).catch(() => {});
+      return { action: 'deny' };
+    });
+    wc.on('did-create-window', (child) => setup(child.webContents));
+    // Retour / avancer : boutons de la souris et Alt + flèches (la fenêtre n'a pas de barre de navigation)
+    const back = () => { if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); };
+    const forward = () => { if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); };
+    wc.on('before-input-event', (e, input) => {
+      const combo = process.platform === 'darwin' ? input.meta : input.alt;
+      if (input.type !== 'keyDown' || !combo) return;
+      if (input.key === 'ArrowLeft') { e.preventDefault(); back(); }
+      if (input.key === 'ArrowRight') { e.preventDefault(); forward(); }
+    });
+    const owner = BrowserWindow.fromWebContents(wc);
+    if (owner) owner.on('app-command', (_e, cmd) => { if (cmd === 'browser-backward') back(); if (cmd === 'browser-forward') forward(); });
+  };
+  setup(win.webContents);
+  win.loadURL(url).catch(() => { /* la fenêtre affiche elle-même l'erreur de chargement */ });
   return win;
 }
 
