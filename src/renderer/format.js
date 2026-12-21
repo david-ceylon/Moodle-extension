@@ -48,12 +48,14 @@ export function extOf(name) {
 /** Sous-dossier d'un fichier (« /Corrigés/TD1.pdf » → « Corrigés »). */
 export const subfolder = (f) => String(f.path || '').split('/').slice(0, -1).filter(Boolean).join('/');
 
+const decimal = perLocale((l) => new Intl.NumberFormat(l, { maximumFractionDigits: 1 }));
+const integer = perLocale((l) => new Intl.NumberFormat(l, { maximumFractionDigits: 0 }));
 export function fmtSize(b) {
   if (!b) return '';
   const [B, K, M] = t('size.units');
   if (b < 1024) return b + ' ' + B;
   if (b < 1048576) return Math.round(b / 1024) + ' ' + K;
-  return (b / 1048576).toLocaleString(locale(), { maximumFractionDigits: b < 10485760 ? 1 : 0 }) + ' ' + M;
+  return (b < 10485760 ? decimal() : integer()).format(b / 1048576) + ' ' + M;
 }
 
 const percentFormat = perLocale((l) => new Intl.NumberFormat(l, { style: 'percent', maximumFractionDigits: 0 }));
@@ -68,12 +70,17 @@ export const compareText = (a, b) => collator().compare(a || '', b || '');
 // Dates
 // ---------------------------------------------------------------------------
 
-export function fmtDate(ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) {
-  return new Date(ts * 1000).toLocaleDateString(locale(), opts);
+const dateFormats = new Map();
+/** Un format par langue, gardé : en créer un par date rendait les longues listes très lentes. */
+function dateFormat(opts) {
+  // Le décalage horaire fait partie de la clé : on peut changer de fuseau sans fermer l'appli
+  const key = `${locale()} ${new Date().getTimezoneOffset()} ${JSON.stringify(opts)}`;
+  let f = dateFormats.get(key);
+  if (!f) dateFormats.set(key, f = new Intl.DateTimeFormat(locale(), opts));
+  return f;
 }
-export function fmtTime(ts) {
-  return new Date(ts * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-}
+export const fmtDate = (ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => dateFormat(opts).format(ts * 1000);
+export const fmtTime = (ts) => dateFormat({ hour: '2-digit', minute: '2-digit' }).format(ts * 1000);
 
 function startOfDay(ts) {
   const d = new Date(ts * 1000);
@@ -106,9 +113,8 @@ export function dayLabel(ts, now = nowS()) {
   if (diff === 0) return t('time.today');
   if (diff === -1) return t('time.yesterday');
   if (diff === 1) return t('time.tomorrow');
-  const d = new Date(ts * 1000);
-  const year = d.getFullYear() !== new Date(now * 1000).getFullYear() ? { year: 'numeric' } : {};
-  return d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', ...year });
+  const year = new Date(ts * 1000).getFullYear() !== new Date(now * 1000).getFullYear() ? { year: 'numeric' } : {};
+  return fmtDate(ts, { weekday: 'long', day: 'numeric', month: 'long', ...year });
 }
 export const at = (ts, now) => t('time.at', dayLabel(ts, now), fmtTime(ts));
 

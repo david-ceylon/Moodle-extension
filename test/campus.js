@@ -17,6 +17,7 @@ const SUBJECTS = [
 const FILE_NAMES = [
   'סיכום  הרצאה', 'דף עבודה', 'Fiche de lecture', 'מצגת שיעור', 'Annexe', 'תרגיל בית', 'Corrigé', 'טבלת נתונים',
 ];
+const LONG_NAME = 'הרצאה 3 - עולם הצמחים הימיים ומחזור החיים שלהם - חלק'; // ces noms ne diffèrent que par la fin
 const TYPES = [['pdf', 'application/pdf'], ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'], ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], ['pdf', 'application/pdf'], ['xlsx', 'application/vnd.ms-excel'], ['zip', 'application/zip']];
 
 function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66, bigCourse = 990 } = {}) {
@@ -81,7 +82,12 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
     if (i === 1) {
       sections.push({
         id: id(), section: 3, name: 'ארכיון', summary: '',
-        modules: Array.from({ length: bigCourse / 10 }, (_, k) => mod('folder', `תיקייה ${k + 1}`, { contents: Array.from({ length: 10 }, (_x, j) => ({ ...file(k * 10 + j, recent(30 + (k % 40))), filepath: j % 2 ? '/פתרונות/' : '/' })) })),
+        modules: Array.from({ length: bigCourse / 10 }, (_, k) => mod('folder', `תיקייה ${k + 1}`, {
+          contents: Array.from({ length: 10 }, (_x, j) => {
+            const f = file(k * 10 + j, recent(30 + (k % 40)));
+            return { ...f, filename: j === 3 ? `${LONG_NAME} ${k + 1}.pdf` : f.filename, filepath: j % 2 ? '/פתרונות/' : '/' };
+          }),
+        })),
       });
     }
     contents[cid] = sections;

@@ -21,6 +21,14 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 const tests = [];
 const test = (name, options, fn) => tests.push({ name, options, fn });
 
+/** Éléments qui sortent de l'écran en largeur (sauf dans une zone qui défile). */
+const outside = (page) => page.evaluate(() => {
+  const scrolls = (el) => el && (['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !el.matches('.content') ? true : scrolls(el.parentElement));
+  return [...document.querySelectorAll('.topbar *, .content *, .modal *, .palette *')]
+    .filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && !scrolls(el.parentElement) && !el.closest('.ellipsis, .clamp, .feed-text'); })
+    .map((el) => `${el.tagName}.${el.className}`.slice(0, 80));
+});
+
 // ---------------------------------------------------------------------------
 test('première synchronisation : la progression est affichée', { slow: 60, ready: false }, async ({ page }) => {
   await page.waitForSelector('.first-sync');
@@ -48,34 +56,72 @@ for (const lang of ['fr', 'he']) {
   });
 
   test(`${lang} : rien ne dépasse de l'écran du téléphone`, { lang, context: PHONE }, async ({ page }) => {
-    const outside = () => page.evaluate(() => {
-      const scrolls = (el) => el && (['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !el.matches('.content') ? true : scrolls(el.parentElement));
-      return [...document.querySelectorAll('.topbar *, .content *, .modal *, .palette *')]
-        .filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && !scrolls(el.parentElement) && !el.closest('.ellipsis, .feed-text'); })
-        .map((el) => `${el.tagName}.${el.className}`.slice(0, 80));
-    });
     const tab = (i) => page.locator('.bottom-nav button').nth(i).click();
     for (const i of [0, 1, 2, 3, 4]) {
       await tab(i);
       await page.waitForTimeout(80);
-      assert.deepEqual(await outside(), [], `écran n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `écran n° ${i + 1}`);
     }
     await tab(2);
     await page.locator('.course-card').nth(1).click();
     for (const i of [0, 1, 2, 3]) {
       await page.locator('.tab').nth(i).click();
       await page.waitForTimeout(80);
-      assert.deepEqual(await outside(), [], `cours, onglet n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `cours, onglet n° ${i + 1}`);
     }
     await page.locator('.tab').nth(2).click();
     await page.locator('.feed-item').nth(3).click(); // la plus longue annonce
-    assert.deepEqual(await outside(), [], 'annonce');
+    assert.deepEqual(await outside(page), [], 'annonce');
     await page.locator('.modal button[title]').nth(1).click();
     await page.locator('.topbar .mobile-only').click();
     await page.waitForSelector('.modal .setting');
-    assert.deepEqual(await outside(), [], 'réglages');
+    assert.deepEqual(await outside(page), [], 'réglages');
   });
 }
+
+test('petit téléphone, tablette, petite fenêtre : rien ne dépasse, les noms de fichiers se lisent', {}, async ({ page }) => {
+  for (const width of [320, 600, 768, 900, 1024, 1200]) {
+    await page.setViewportSize({ width, height: 860 });
+    const nav = (i) => page.locator(width < 900 ? '.bottom-nav button' : '.sidebar .nav .nav-item').nth(i).click();
+    for (const i of [0, 1, 2, 3, 4]) {
+      await nav(i);
+      await page.waitForTimeout(60);
+      assert.deepEqual(await outside(page), [], `${width} px, écran n° ${i + 1}`);
+    }
+    await nav(2);
+    await page.locator('.course-card:has-text("999 fichiers")').click();
+    for (const i of [0, 2, 3, 1]) {
+      await page.locator('.tab').nth(i).click();
+      await page.waitForTimeout(60);
+      assert.deepEqual(await outside(page), [], `${width} px, cours, onglet n° ${i + 1}`);
+    }
+    for (const list of ['cours', 'tous']) {
+      if (list === 'tous') await nav(3);
+      await page.waitForSelector('.files-table .fname');
+      const bad = await page.evaluate(() => [...document.querySelectorAll('.files-table tbody tr')].filter((tr) => {
+        const cell = tr.cells[0].getBoundingClientRect();
+        const name = tr.querySelector('.fname');
+        const text = document.createRange();
+        text.selectNodeContents(name);
+        const badge = tr.querySelector('.pill.new');
+        const cut = name.scrollHeight > name.clientHeight + 1 || name.offsetWidth + 1 < Math.min(120, text.getBoundingClientRect().width);
+        return cut || (badge && badge.getBoundingClientRect().right > cell.right);
+      }).map((tr) => tr.textContent.slice(0, 60)));
+      assert.deepEqual(bad, [], `${width} px, liste « ${list} »`);
+    }
+  }
+});
+
+test('téléphone : fichiers triés par nom, puis de nouveau par date', { context: PHONE }, async ({ page }) => {
+  await page.locator('.bottom-nav button').nth(3).click();
+  await page.fill('.toolbar input', 'הימיים');
+  const names = () => page.locator('.files-table .fname').allTextContents();
+  const byDate = await names();
+  await page.click('.files-table button:has-text("Nom")');
+  assert.notDeepEqual(await names(), byDate);
+  await page.click('.files-table th .narrow-only button:has-text("Modifié")');
+  assert.deepEqual(await names(), byDate);
+});
 
 test('survol : lu seulement si la souris reste sur la nouveauté', {}, async ({ page }) => {
   const item = page.locator('.feed-item').nth(1);
@@ -198,6 +244,24 @@ test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {
   await page.fill('.toolbar input', '');
   await page.locator('.content').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.waitForFunction(() => document.querySelectorAll('.files-table tbody tr').length > 100);
+});
+
+test('très long cours : position retrouvée au retour', { context: PHONE }, async ({ page }) => {
+  await page.locator('.bottom-nav button').nth(2).click();
+  await page.locator('.course-card:has-text("999 fichiers")').click();
+  await page.locator('.module:has(.module-name:text-is("תיקייה 20")) .files-more').click(); // liste dépliée : elle le reste au retour
+  const folder = page.locator('.module:has(.module-name:text-is("תיקייה 60"))');
+  await folder.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(150);
+  const y = async () => Math.round((await folder.boundingBox()).y);
+  const before = await y();
+  assert.ok(before > 0 && before < 844);
+  await page.locator('.bottom-nav button').nth(4).click();
+  await page.waitForSelector('.grade-row');
+  await page.goBack();
+  await page.waitForSelector('.section-card');
+  await page.waitForTimeout(150);
+  assert.ok(Math.abs(await y() - before) < 5, `décalage de ${await y() - before} px`);
 });
 
 test('recherche : clavier hébreu, flèches, accents', {}, async ({ page, opened }) => {

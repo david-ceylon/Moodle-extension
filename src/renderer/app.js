@@ -153,12 +153,12 @@ function useProgress() {
   return p;
 }
 
-/** Filtres et listes dépliées : retrouvés quand on revient à l'écran par « retour ». */
+/** Filtres et listes dépliées : retrouvés quand on revient à l'écran par « retour ». Sans nom, rien n'est gardé. */
 const kept = new Map();
 const forget = (prefix) => { for (const k of [...kept.keys()]) if (k.startsWith(prefix)) kept.delete(k); };
 function useKept(key, initial) {
   const [value, set] = useState(kept.has(key) ? kept.get(key) : initial);
-  return [value, (v) => { kept.set(key, v); set(v); }];
+  return [value, (v) => { if (key) kept.set(key, v); set(v); }];
 }
 
 // ===========================================================================
@@ -168,14 +168,14 @@ function useKept(key, initial) {
 // ===========================================================================
 
 /**
- * Nom de fichier : l'extension reste collée au nom et toujours visible, même si le nom est trop long.
+ * Nom de fichier : l'extension reste collée au nom, et un nom long passe à la ligne au lieu d'être coupé (.fname).
  * Interface de gauche à droite : « 1 סיכום.pdf », comme sur l'ordinateur ; interface en hébreu : l'extension vient à la fin, à gauche.
  */
 function FileName({ name }) {
   const ext = extOf(name);
   const cut = ext ? name.length - ext.length - 1 : name.length;
   const rtl = langInfo().dir === 'rtl' && textDir(name.slice(0, cut)) === 'rtl';
-  return html`<span class="fname" dir=${rtl ? 'rtl' : 'ltr'}><span class="ellipsis" dir="auto">${name.slice(0, cut)}</span><span>${name.slice(cut)}</span></span>`;
+  return html`<span class="fname" dir=${rtl ? 'rtl' : 'ltr'}><bdi>${name.slice(0, cut)}</bdi>${name.slice(cut)}</span>`;
 }
 
 function FileIcon({ f, small }) {
@@ -211,8 +211,8 @@ function FileRow({ f, ctx, isNew, onUse }) {
 }
 
 /** Fichiers d'un dossier ou d'une nouveauté : les premiers (les nouveaux d'abord), le reste sur demande. */
-function FileList({ files, ctx, isNew = () => false, onUse, max = 6 }) {
-  const [all, setAll] = useState(false);
+function FileList({ files, ctx, isNew = () => false, onUse, max = 6, kept: name }) {
+  const [all, setAll] = useKept(name, false);
   const list = [...files].sort((a, b) => isNew(b) - isNew(a));
   const shown = all || files.length <= max + 1 ? list : list.slice(0, max);
   return html`
@@ -621,7 +621,7 @@ function FeedItem({ item, ctx }) {
         <h3 class="feed-title" dir="auto" ...${press(open)}>${item.title}</h3>
         ${item.type === 'grade' && html`<div style=${{ marginTop: '4px' }}><${Grade} grade=${item.grade} max=${item.max} /></div>`}
         ${item.text && html`<p class="feed-text" dir="auto">${preview(item.text)}</p>`}
-        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} onUse=${read} />`}
+        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} onUse=${read} kept=${'feed:all:' + item.id} />`}
         <div class="feed-actions">
           ${CAN_BULK && realFiles.length > 1 && html`<button class="btn sm" onClick=${() => { read(); ctx.saveMany(realFiles.map((f) => [f]), item.title); }}><${Icon} name="download" cls="sm" /> ${t('common.downloadAll')}</button>`}
           ${item.type === 'announcement' && html`<button class="btn sm ghost" onClick=${open}><${Icon} name="eye" cls="sm" /> ${t('feed.readMore')}</button>`}
@@ -640,7 +640,7 @@ function DeadlineCard({ d, ctx }) {
   return html`
     <button class="deadline-card" style=${{ '--c': ctx.color(d.courseId) }} onClick=${() => d.url && ctx.openInMoodle(d.url)}>
       <div class=${'countdown ' + cd.cls}>${cd.text}</div>
-      <div style=${{ fontWeight: 620 }} class="ellipsis" dir="auto" title=${d.name}>${d.name}</div>
+      <div style=${{ fontWeight: 620 }} class="clamp" dir="auto" title=${d.name}>${d.name}</div>
       <div class="row small muted"><${Icon} name=${modInfo(d.modname).icon} cls="sm" /><span class="ellipsis grow" dir="auto">${courseName(ctx.course(d.courseId)) || d.courseName}</span></div>
       <div class="faint small">${at(d.time)}</div>
     </button>`;
@@ -805,7 +805,7 @@ function CourseCard({ c, ctx, state, news }) {
 // ===========================================================================
 const isModuleFile = (m) => m.modname === 'resource' && m.files.length === 1; // une activité « fichier » = un seul fichier : on l'ouvre directement
 
-function ModuleRow({ m, ctx, counts }) {
+function ModuleRow({ m, ctx, counts, kept: name }) {
   const info = modInfo(m.modname);
   const isNew = counts.newModules.has(m.id);
   const file = isModuleFile(m) ? m.files[0] : null;
@@ -818,26 +818,28 @@ function ModuleRow({ m, ctx, counts }) {
     <div class=${'module' + (isNew ? ' is-new' : '')} id=${'mod-' + m.id}>
       <div class=${'mod-icon' + (open ? ' clickable' : '')} onClick=${open} style=${{ background: `color-mix(in srgb, ${info.color} 15%, transparent)`, color: info.color }}><${Icon} name=${info.icon} /></div>
       <div class="grow">
-        <div class="row wrap">
-          <span class=${'module-name' + (open ? '' : ' plain')} dir="auto" ...${open ? press(open) : {}}>${m.name}</span>
-          ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
-          ${!m.visible && html`<span class="pill"><${Icon} name="lock" cls="sm" /> ${t('module.restricted')}</span>`}
-          ${m.completion === 1 || m.completion === 2 ? html`<span class="pill ok"><${Icon} name="check" cls="sm" /> ${t('module.done')}</span>` : null}
-        </div>
-        <div class="faint small">
-          <${Meta} items=${[
-            info.label,
-            file && extOf(file.name).toUpperCase(),
-            file && fmtSize(file.size),
-            m.modname === 'folder' && t('courses.files', m.files.length),
-            link && prettyUrl(link).split(/[/?]/)[0],
-            ...m.dates.map((d) => `${isolate(d.label)} : ${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}`),
-          ]} />
+        <div class="module-head">
+          <div class="row wrap">
+            <span class=${'module-name' + (open ? '' : ' plain')} dir="auto" ...${open ? press(open) : {}}>${m.name}</span>
+            ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
+            ${!m.visible && html`<span class="pill"><${Icon} name="lock" cls="sm" /> ${t('module.restricted')}</span>`}
+            ${m.completion === 1 || m.completion === 2 ? html`<span class="pill ok"><${Icon} name="check" cls="sm" /> ${t('module.done')}</span>` : null}
+          </div>
+          <div class="faint small">
+            <${Meta} items=${[
+              info.label,
+              file && extOf(file.name).toUpperCase(),
+              file && fmtSize(file.size),
+              m.modname === 'folder' && t('courses.files', m.files.length),
+              link && prettyUrl(link).split(/[/?]/)[0],
+              ...m.dates.map((d) => `${isolate(d.label)} : ${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}`),
+            ]} />
+          </div>
         </div>
         ${(m.description || m.links) && html`<${RichText} text=${m.description} links=${m.links} ctx=${ctx} cls="align muted small" />`}
         ${m.images && html`<${FileList} files=${m.images} ctx=${ctx} />`}
         ${m.availability && html`<div class="small align warn-text" dir="auto">${m.availability}</div>`}
-        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} isNew=${(f) => counts.newFiles.has(`${m.id}:${f.path}`)} onUse=${used} />`}
+        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} isNew=${(f) => counts.newFiles.has(`${m.id}:${f.path}`)} onUse=${used} kept=${`${name}:all:${m.id}`} />`}
       </div>
       <div class="row">
         ${CAN_BULK && files.length > 1 && html`<button class="btn sm ghost icon-only" title=${t('common.downloadAll')} onClick=${() => { used(); ctx.saveMany(files.map((f) => [f]), m.name); }}><${Icon} name="download" cls="sm" /></button>`}
@@ -877,29 +879,38 @@ const SORTS = {
 };
 const FILES_PAGE = 100;
 
-function SortHeader({ k, label, sort, onSort, cls }) {
-  const active = sort.key === k;
-  return html`<th class=${cls} aria-sort=${active ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined}><button onClick=${() => onSort({ key: k, dir: active ? -sort.dir : k === 'name' || k === 'course' ? 1 : -1 })}>${label}${active ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
-}
-
+/**
+ * Fichiers en tableau. Dans une fenêtre étroite il ne reste que le nom : le reste s'écrit dessous (classes wide-only et
+ * narrow-only), et les boutons de tri des colonnes cachées se rangent à côté de « Nom ».
+ */
 function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
   const [sort, setSort] = useKept(name + ':sort', { key: 'time', dir: -1 });
   const [limit, setLimit] = useKept(name + ':limit', FILES_PAGE);
   const sorted = useMemo(() => [...rows].sort((a, b) => SORTS[sort.key](a, b) * sort.dir || compareText(a.f.name, b.f.name)), [rows, sort]);
   if (!rows.length) return html`<${Empty} icon="files" title=${t('files.none')} text=${t('files.noneText')} />`;
-  const header = (k, label, cls) => html`<${SortHeader} k=${k} label=${label} cls=${cls} sort=${sort} onSort=${(s) => { setSort(s); setLimit(FILES_PAGE); }} />`;
+  const columns = ['name', showCourse && 'course', 'size', 'time'].filter(Boolean);
+  const sortButton = (k) => {
+    const active = sort.key === k;
+    const dir = active ? -sort.dir : k === 'name' || k === 'course' ? 1 : -1;
+    return html`<button onClick=${() => { setSort({ key: k, dir }); setLimit(FILES_PAGE); }}>${t('files.' + k)}${active ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button>`;
+  };
   return html`
     <div class="card files-card">
-      <table class=${'files-table' + (showCourse ? ' with-course' : '')}>
+      <table class="files-table">
         <thead><tr>
-          ${header('name', t('files.name'), 'c-name')}${showCourse && header('course', t('files.course'), 'c-course')}
-          <th class="c-place">${t('files.location')}</th>${header('size', t('files.size'), 'c-size')}${header('time', t('files.modified'), 'c-time')}<th class="c-actions"></th>
+          ${columns.map((k) => html`
+            <th class=${'c-' + k} aria-sort=${sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined}>
+              ${sortButton(k)}${k === 'name' && html`<span class="narrow-only">${columns.slice(1).map(sortButton)}</span>`}
+            </th>`)}
+          <th class="c-actions"></th>
         </tr></thead>
         <tbody>
           ${sorted.slice(0, limit).map(({ f, m, s, course }) => {
             const isNew = counts.newFiles.has(`${m.id}:${f.path}`);
             const open = () => { ctx.markModuleRead(m.id); ctx.openFile(f); };
             const place = [m.modname === 'resource' ? s.name : m.name, subfolder(f)].filter(Boolean).join(' › ');
+            const size = fmtSize(f.size);
+            const time = f.time ? fmtDate(f.time) : '';
             return html`
               <tr key=${`${m.id}:${f.path}`} onClick=${pressRow(open)}>
                 <td>
@@ -910,14 +921,14 @@ function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
                         <div class="file-name" title=${f.name} ...${press(open)}><${FileName} name=${f.name} /></div>
                         ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
                       </div>
-                      <div class="file-meta faint small ellipsis"><${Meta} items=${[showCourse ? courseTag(course) : place, fmtSize(f.size), f.time && fmtDate(f.time)]} /></div>
+                      <div class="faint small ellipsis wide-only" dir="auto" title=${`${s.name} › ${m.name}`}>${place}</div>
+                      <div class="faint small ellipsis narrow-only"><${Meta} items=${[showCourse ? courseTag(course) : place, size, time]} /></div>
                     </div>
                   </div>
                 </td>
                 ${showCourse && html`<td class="c-course"><${CoursePill} course=${course} ctx=${ctx} /></td>`}
-                <td class="c-place small muted"><div class="ellipsis" dir="auto" title=${`${s.name} › ${m.name}`}>${place}</div></td>
-                <td class="c-size small muted nowrap"><bdi>${fmtSize(f.size)}</bdi></td>
-                <td class="c-time small muted nowrap">${f.time ? fmtDate(f.time) : ''}</td>
+                <td class="c-size small muted nowrap"><bdi>${size}</bdi></td>
+                <td class="c-time small muted nowrap">${time}</td>
                 <td class="c-actions">
                   <button class="btn ghost sm icon-only" title=${t('common.open')} onClick=${open}><${Icon} name="eye" cls="sm" /></button>
                   <button class="btn ghost sm icon-only" title=${t('common.saveAs')} onClick=${() => { ctx.markModuleRead(m.id); ctx.saveFile(f); }}><${Icon} name="download" cls="sm" /></button>
@@ -1021,7 +1032,7 @@ function CourseView({ course, ctx, state, route, counts }) {
                   ${s.availability && html`<div class="small align warn-text" dir="auto">${s.availability}</div>`}
                 </div>`}
               ${open && texts(s, null)}
-              ${open && s.modules.map((m) => [html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} />`, texts(s, m.id)])}
+              ${open && s.modules.map((m) => [html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} kept=${key} />`, texts(s, m.id)])}
             </div>`;
         })}` : html`<${EmptyPart} course=${course} part="C" icon="layers" title=${t('course.empty')} text=${t('course.emptyText')} />`)}
 
@@ -1106,7 +1117,7 @@ function GradesView({ ctx }) {
       ${courses.map((c) => html`
         <div key=${c.id}>
           <div class="section-title clickable" ...${press(() => ctx.go({ view: 'course', courseId: c.id, tab: 'grades' }))}>
-            <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2 class="ellipsis" dir="auto" title=${c.fullname}>${courseName(c)}</h2>
+            <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2 class="clamp" dir="auto" title=${c.fullname}>${courseName(c)}</h2>
             ${c.courseGrade && html`<span class="pill" style=${{ marginInlineStart: 'auto' }}>${t('grades.total', isolate(c.courseGrade))}</span>`}
           </div>
           ${c.grades.length > 0 && html`<${GradesList} course=${c} />`}
@@ -1193,7 +1204,7 @@ function Palette({ ctx, onClose }) {
             ${(!i || results[i - 1].group !== r.group) && html`<div class="result-group">${t('search.' + r.group)}</div>`}
             <div class=${'result' + (i === sel ? ' sel' : '')} onMouseMove=${() => { if (i !== sel) setSel(i); }} onClick=${() => run(r)}>
               ${r.file ? html`<${FileIcon} f=${r.file} small />` : html`<div class="mod-icon small-ext" style=${{ background: `color-mix(in srgb, ${r.color} 15%, transparent)`, color: r.color }}><${Icon} name=${r.icon} cls="sm" /></div>`}
-              <div class="grow"><div class="result-name">${r.file ? html`<${FileName} name=${r.label} />` : html`<div class="ellipsis" dir="auto">${r.label}</div>`}</div><div class="faint small ellipsis"><${Meta} items=${r.sub} /></div></div>
+              <div class="grow"><div class="result-name">${r.file ? html`<${FileName} name=${r.label} />` : html`<div class="clamp" dir="auto">${r.label}</div>`}</div><div class="faint small ellipsis"><${Meta} items=${r.sub} /></div></div>
             </div>`)}
         </div>
       </div>
@@ -1305,7 +1316,23 @@ const savedEntry = (s) => (s && s.route && s.route.view ? { ...s, route: { ...s.
 function remember(entry, replace) {
   try { window.history[replace ? 'replaceState' : 'pushState'](entry, ''); } catch { /* trop de changements d'écran d'affilée (Safari) */ }
 }
+/**
+ * Où en était la lecture, par écran de l'historique : le défilement et la première ligne visible. La ligne compte : dans
+ * un long cours, celles jamais affichées n'ont qu'une hauteur estimée (content-visibility), le défilement seul tomberait à côté.
+ */
 const positions = new Map();
+const rowsOf = (el) => [...el.querySelectorAll('.module, .file')];
+const offsetIn = (el, row) => row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+function readPosition(el) {
+  const rows = rowsOf(el);
+  const i = rows.findIndex((row) => offsetIn(el, row) >= 0);
+  return { scroll: el.scrollTop, row: i, y: i < 0 ? 0 : offsetIn(el, rows[i]) };
+}
+function restorePosition(el, saved) {
+  el.scrollTop = saved ? saved.scroll : 0;
+  const row = saved && rowsOf(el)[saved.row];
+  if (row) el.scrollTop += offsetIn(el, row) - saved.y;
+}
 
 function App() {
   const [state, setState] = useState(null);
@@ -1339,7 +1366,7 @@ function App() {
   const attempt = async (fn) => { try { return await fn(); } catch (e) { fail(e); return undefined; } };
 
   // ---------- Navigation ----------
-  const savePosition = () => { if (content.current) positions.set(live.current.entry.key, content.current.scrollTop); };
+  const savePosition = () => { if (content.current) positions.set(live.current.entry.key, readPosition(content.current)); };
   const go = (next) => {
     const cur = live.current.entry;
     const same = cur.route.view === next.view && cur.route.courseId === next.courseId;
@@ -1368,7 +1395,7 @@ function App() {
     if (!signedOut && cur.route.view !== 'feed') return replace(HOME.route);
     if (api.exitApp) api.exitApp(); // Android : réduit l'appli
   };
-  useLayoutEffect(() => { if (content.current) content.current.scrollTop = positions.get(entry.key) || 0; }, [entry.key]);
+  useLayoutEffect(() => { if (content.current) restorePosition(content.current, positions.get(entry.key)); }, [entry.key]);
 
   // ---------- Démarrage et événements ----------
   const handlers = useRef({});
@@ -1389,7 +1416,7 @@ function App() {
         remember(cur, false);
         return;
       }
-      if (content.current) positions.set(cur.key, content.current.scrollTop);
+      if (content.current) positions.set(cur.key, readPosition(content.current));
       setEntry(savedEntry(e.state));
     };
     window.addEventListener('popstate', onPop);
@@ -1425,7 +1452,7 @@ function App() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       // Clavier hébreu : la touche K donne « ל » → on regarde alors la touche elle-même
       const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : String(e.code).replace(/^Key/, '').toLowerCase();
-      if (key === 'k' && data) { e.preventDefault(); setOverlay(overlay?.type === 'search' ? null : { type: 'search' }); }
+      if (key === 'k' && data) { e.preventDefault(); setOverlay((open) => (open?.type === 'search' ? null : { type: 'search' })); }
       if (key === 'r' && IS_DESKTOP && data) { e.preventDefault(); ctx.sync(); } // dans un navigateur, Ctrl+R recharge la page
     };
     window.addEventListener('keydown', onKey);
