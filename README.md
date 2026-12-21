@@ -75,7 +75,7 @@ C'est exactement le mécanisme de l'appli officielle Moodle : un navigateur int�
 
 Environ **toutes les 30 minutes**, Android réveille une petite tâche de Moodle+. Elle interroge Moodle, compare avec ce qu'elle connaissait déjà et vous prévient :
 
-- **nouveau dossier, nouveaux fichiers, fichier mis à jour, nouvelle activité** (une notification par cours, par ex. « INF301 : 3 nouveautés ») ;
+- **nouveau dossier, nouveaux fichiers, fichier mis à jour, nouvelle activité** (une notification par cours, par ex. « 3 nouveautés · INF301 ») ;
 - **annonce** d'un enseignant ;
 - **nouvelle note** ;
 - **rappels d'échéance** : quand il reste moins de 24 h, puis moins de 2 h. Un devoir déjà rendu disparaît des échéances Moodle, donc il ne déclenche plus de rappel.

@@ -203,6 +203,23 @@ test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ 
   await page.waitForSelector('.feed-item');
 });
 
+test('annonces plus anciennes et activité notée : un bouton les ouvre dans Moodle', {}, async ({ page, campus, opened, origin }) => {
+  const news = campus.discussions[900]; // Moodle n'en donne que 15 à la fois
+  while (news.length < 15) news.push({ ...news[0], discussion: 90000 + news.length, subject: `Annonce ${news.length}` });
+  await page.click('button[title="Synchroniser maintenant"]');
+  await page.waitForSelector('.toast');
+  await page.click('.course-nav .nav-item:has-text("בוטניקה ימית")');
+  await page.click('.tab:has-text("Annonces")');
+  await page.click('button:has-text("Annonces plus anciennes dans Moodle")');
+  await page.click('.tab:has-text("Notes")');
+  await page.locator('.grade-row:has-text("Quiz de mi-parcours") button').click();
+  assert.deepEqual(await opened(), [`${origin}/mod/forum/view.php?f=900`, `${origin}/mod/quiz/view.php?id=${campus.contents[300][2].modules[1].id}`]);
+  await page.locator('.course-nav .nav-item').first().click();
+  await page.click('.tab:has-text("Annonces")');
+  await page.waitForSelector('.feed-item:has-text("לוח מבחנים")');
+  assert.equal(await page.locator('button:has-text("Annonces plus anciennes")').count(), 0);
+});
+
 test('annonces sans texte ou sous forme de tableau', {}, async ({ page }) => {
   await page.locator('.course-nav .nav-item').first().click();
   await page.click('.tab:has-text("Annonces")');

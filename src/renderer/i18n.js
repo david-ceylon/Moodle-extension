@@ -10,6 +10,11 @@ export const LANGS = [
 const plural = (single) => (n, one, many) => `${n} ${single(n) ? one : many}`;
 const pl = plural((n) => n === 1);
 const plFr = plural((n) => n < 2); // « 0 fichier » en français, « 0 files » en anglais
+/** « Noté il y a 3 jours », mais « Noté le 12 nov. 2026 » (voir fmtRelative : une date se termine par l'année). */
+const on = (word) => (rel) => (/\d{4}$/.test(rel) ? word + rel : rel);
+const onFr = on('le ');
+const onEn = on('on ');
+const onHe = on('ב-');
 
 const fr = {
   // Généralités
@@ -92,7 +97,7 @@ const fr = {
   'nav.feed': 'Nouveautés', 'nav.deadlines': 'Échéances', 'nav.courses': 'Mes cours', 'nav.coursesShort': 'Cours',
   'nav.files': 'Tous les fichiers', 'nav.filesShort': 'Fichiers', 'nav.grades': 'Notes', 'nav.courseList': 'Cours',
   'user.demo': 'Mode démo', 'user.connected': 'Connecté',
-  'top.search': 'Rechercher…', 'top.syncing': 'Synchronisation…', 'top.synced': (rel) => `Synchro ${rel}`, 'top.syncNow': 'Synchroniser maintenant',
+  'top.search': 'Rechercher…', 'top.syncing': 'Synchronisation…', 'top.synced': (rel) => `Synchro ${onFr(rel)}`, 'top.syncNow': 'Synchroniser maintenant',
 
   // Nouveautés
   'feed.filter.all': 'Tout', 'feed.filter.files': 'Fichiers & dossiers', 'feed.filter.activities': 'Activités',
@@ -101,6 +106,7 @@ const fr = {
   'feed.updatedFiles': (n) => (n === 1 ? 'Fichier mis à jour' : `${n} fichiers mis à jour`),
   'feed.announcement': (author) => (author ? `Annonce de ${author}` : 'Annonce'),
   'feed.grade': 'Nouvelle note',
+  'feed.feedback': 'Nouveau commentaire',
   'feed.notification': 'Notification',
   'feed.moreFiles': (n) => `+ ${plFr(n, 'autre fichier', 'autres fichiers')}`,
   'feed.see': 'Voir',
@@ -142,6 +148,7 @@ const fr = {
   'course.empty': 'Cours vide', 'course.emptyText': 'Rien n’a encore été publié dans ce cours.',
   'course.missing': 'Information non reçue', 'course.missingText': 'Moodle n’a pas répondu pour cette partie du cours, ou n’y donne pas accès. Réessayez plus tard ou ouvrez le cours dans Moodle.',
   'course.gone': 'Cet élément n’existe plus dans le cours.',
+  'course.olderNews': 'Annonces plus anciennes dans Moodle',
   'course.noAnnouncements': 'Aucune annonce', 'course.noAnnouncementsText': 'Les annonces des enseignants apparaîtront ici.',
   'module.restricted': 'Restreint', 'module.done': 'Terminé',
   'files.name': 'Nom', 'files.course': 'Cours', 'files.size': 'Taille', 'files.time': 'Modifié',
@@ -149,7 +156,7 @@ const fr = {
   'files.search': 'Rechercher un fichier…', 'files.allCourses': 'Tous les cours', 'files.allTypes': 'Tous les types',
   'files.type.office': 'Word / Excel / PowerPoint', 'files.type.media': 'Images & vidéos', 'files.type.archive': 'Archives (zip…)', 'files.type.code': 'Code & texte',
   'grades.none': 'Pas encore de note', 'grades.noneText': 'Les notes publiées dans ce cours apparaîtront ici.',
-  'grades.graded': (rel) => `Noté ${rel}`,
+  'grades.graded': (rel) => `Noté ${onFr(rel)}`,
   'grades.empty': 'Aucune note', 'grades.emptyText': 'Aucune note n’a encore été publiée (ou votre Moodle ne les rend pas accessibles).',
   'grades.total': (g) => `Total : ${g}`,
 
@@ -299,11 +306,11 @@ const en = {
   'nav.feed': 'What’s new', 'nav.deadlines': 'Deadlines', 'nav.courses': 'My courses', 'nav.coursesShort': 'Courses',
   'nav.files': 'All files', 'nav.filesShort': 'Files', 'nav.grades': 'Grades', 'nav.courseList': 'Courses',
   'user.demo': 'Demo mode', 'user.connected': 'Signed in',
-  'top.search': 'Search…', 'top.syncing': 'Syncing…', 'top.synced': (rel) => `Synced ${rel}`, 'top.syncNow': 'Sync now',
+  'top.search': 'Search…', 'top.syncing': 'Syncing…', 'top.synced': (rel) => `Synced ${onEn(rel)}`, 'top.syncNow': 'Sync now',
   'feed.filter.all': 'All', 'feed.filter.files': 'Files & folders', 'feed.filter.activities': 'Activities',
   'feed.filter.announcement': 'Announcements', 'feed.filter.grade': 'Grades', 'feed.filter.notification': 'Notifications',
   'feed.newFiles': (n) => (n === 1 ? 'New file' : `${n} new files`), 'feed.updatedFiles': (n) => (n === 1 ? 'File updated' : `${n} files updated`),
-  'feed.announcement': (author) => (author ? `Announcement from ${author}` : 'Announcement'), 'feed.grade': 'New grade', 'feed.notification': 'Notification',
+  'feed.announcement': (author) => (author ? `Announcement from ${author}` : 'Announcement'), 'feed.grade': 'New grade', 'feed.feedback': 'New feedback', 'feed.notification': 'Notification',
   'feed.moreFiles': (n) => `+ ${pl(n, 'more file', 'more files')}`, 'feed.see': 'View', 'feed.readMore': 'Read', 'feed.markRead': 'Mark as read', 'feed.markUnread': 'Mark as unread',
   'feed.hello.morning': 'Hello', 'feed.hello.evening': 'Good evening',
   'feed.unreadSummary': (n) => `You have ${pl(n, 'unread update', 'unread updates')}.`,
@@ -324,13 +331,14 @@ const en = {
   'course.items': (n) => pl(n, 'item', 'items'), 'course.filterFiles': 'Filter files…', 'course.downloadAll': (n) => `Download all (${n})`,
   'course.empty': 'Empty course', 'course.emptyText': 'Nothing has been published in this course yet.', 'course.gone': 'This item is no longer in the course.',
   'course.missing': 'Not received', 'course.missingText': 'Moodle didn’t answer for this part of the course, or doesn’t give access to it. Try again later or open the course in Moodle.',
+  'course.olderNews': 'Older announcements in Moodle',
   'course.noAnnouncements': 'No announcements', 'course.noAnnouncementsText': 'Announcements from your teachers will show up here.',
   'module.restricted': 'Restricted', 'module.done': 'Done',
   'files.name': 'Name', 'files.course': 'Course', 'files.size': 'Size', 'files.time': 'Modified',
   'files.none': 'No files', 'files.noneText': 'No file matches.',
   'files.search': 'Search files…', 'files.allCourses': 'All courses', 'files.allTypes': 'All types',
   'files.type.office': 'Word / Excel / PowerPoint', 'files.type.media': 'Images & videos', 'files.type.archive': 'Archives (zip…)', 'files.type.code': 'Code & text',
-  'grades.none': 'No grades yet', 'grades.noneText': 'Grades published in this course will show up here.', 'grades.graded': (rel) => `Graded ${rel}`,
+  'grades.none': 'No grades yet', 'grades.noneText': 'Grades published in this course will show up here.', 'grades.graded': (rel) => `Graded ${onEn(rel)}`,
   'grades.empty': 'No grades', 'grades.emptyText': 'No grades have been published yet (or your Moodle doesn’t expose them).', 'grades.total': (g) => `Total: ${g}`,
   'search.courses': 'Courses', 'search.activities': 'Activities', 'search.sections': 'Sections and instructions', 'search.files': 'Files', 'search.announcements': 'Announcements',
   'search.placeholder': 'Courses, activities, files, announcements…', 'search.esc': 'Esc', 'search.none': (q) => `No results for “${q}”`,
@@ -441,11 +449,11 @@ const he = {
   'nav.feed': 'עדכונים', 'nav.deadlines': 'מועדי הגשה', 'nav.courses': 'הקורסים שלי', 'nav.coursesShort': 'קורסים',
   'nav.files': 'כל הקבצים', 'nav.filesShort': 'קבצים', 'nav.grades': 'ציונים', 'nav.courseList': 'קורסים',
   'user.demo': 'מצב הדגמה', 'user.connected': 'מחובר',
-  'top.search': 'חיפוש…', 'top.syncing': 'מסנכרן…', 'top.synced': (rel) => `סונכרן ${rel}`, 'top.syncNow': 'סנכרון עכשיו',
+  'top.search': 'חיפוש…', 'top.syncing': 'מסנכרן…', 'top.synced': (rel) => `סונכרן ${onHe(rel)}`, 'top.syncNow': 'סנכרון עכשיו',
   'feed.filter.all': 'הכול', 'feed.filter.files': 'קבצים ותיקיות', 'feed.filter.activities': 'פעילויות',
   'feed.filter.announcement': 'הודעות', 'feed.filter.grade': 'ציונים', 'feed.filter.notification': 'התראות',
   'feed.newFiles': (n) => (n === 1 ? 'קובץ חדש' : `${n} קבצים חדשים`), 'feed.updatedFiles': (n) => (n === 1 ? 'קובץ עודכן' : `${n} קבצים עודכנו`),
-  'feed.announcement': (author) => (author ? `הודעה מאת ${author}` : 'הודעה'), 'feed.grade': 'ציון חדש', 'feed.notification': 'התראה',
+  'feed.announcement': (author) => (author ? `הודעה מאת ${author}` : 'הודעה'), 'feed.grade': 'ציון חדש', 'feed.feedback': 'משוב חדש', 'feed.notification': 'התראה',
   'feed.moreFiles': (n) => (n === 1 ? '+ עוד קובץ אחד' : `+ עוד ${n} קבצים`), 'feed.see': 'צפייה', 'feed.readMore': 'קריאה', 'feed.markRead': 'סימון כנקרא', 'feed.markUnread': 'סימון כלא נקרא',
   'feed.hello.morning': 'שלום', 'feed.hello.evening': 'ערב טוב',
   'feed.unreadSummary': (n) => (n === 1 ? 'יש לך עדכון אחד שלא נקרא.' : `יש לך ${n} עדכונים שלא נקראו.`),
@@ -467,13 +475,14 @@ const he = {
   'course.items': (n) => (n === 1 ? 'פריט אחד' : `${n} פריטים`), 'course.filterFiles': 'סינון קבצים…', 'course.downloadAll': (n) => `הורדת הכול (${n})`,
   'course.empty': 'הקורס ריק', 'course.emptyText': 'עדיין לא פורסם שום דבר בקורס הזה.', 'course.gone': 'הפריט הזה כבר לא קיים בקורס.',
   'course.missing': 'המידע לא התקבל', 'course.missingText': 'אין תשובה מ-Moodle לגבי החלק הזה של הקורס, או שאין אליו גישה. נסו שוב מאוחר יותר או פתחו את הקורס ב-Moodle.',
+  'course.olderNews': 'הודעות ישנות יותר ב-Moodle',
   'course.noAnnouncements': 'אין הודעות', 'course.noAnnouncementsText': 'הודעות של המרצים יופיעו כאן.',
   'module.restricted': 'מוגבל', 'module.done': 'הושלם',
   'files.name': 'שם', 'files.course': 'קורס', 'files.size': 'גודל', 'files.time': 'עודכן',
   'files.none': 'אין קבצים', 'files.noneText': 'אין קובץ שמתאים.',
   'files.search': 'חיפוש קובץ…', 'files.allCourses': 'כל הקורסים', 'files.allTypes': 'כל הסוגים',
   'files.type.office': 'Word / Excel / PowerPoint', 'files.type.media': 'תמונות וסרטונים', 'files.type.archive': 'ארכיונים (zip…)', 'files.type.code': 'קוד וטקסט',
-  'grades.none': 'עדיין אין ציונים', 'grades.noneText': 'ציונים שיפורסמו בקורס הזה יופיעו כאן.', 'grades.graded': (rel) => `נבדק ${rel}`,
+  'grades.none': 'עדיין אין ציונים', 'grades.noneText': 'ציונים שיפורסמו בקורס הזה יופיעו כאן.', 'grades.graded': (rel) => `נבדק ${onHe(rel)}`,
   'grades.empty': 'אין ציונים', 'grades.emptyText': 'עדיין לא פורסמו ציונים (או שה-Moodle שלך לא מאפשר לגשת אליהם).', 'grades.total': (g) => `סה״כ: ${g}`,
   'search.courses': 'קורסים', 'search.activities': 'פעילויות', 'search.sections': 'נושאים והנחיות', 'search.files': 'קבצים', 'search.announcements': 'הודעות',
   'search.placeholder': 'קורסים, פעילויות, קבצים, הודעות…', 'search.esc': 'Esc', 'search.none': (q) => `אין תוצאות עבור „${q}”`,

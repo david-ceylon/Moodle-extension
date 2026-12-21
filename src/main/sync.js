@@ -339,11 +339,13 @@ function nameCourses(courses) {
 }
 
 function normalizeGrades(items) {
-  const list = rows(items)
+  // `gradeneedsupdate` : note en cours de recalcul, Moodle écrit « Erreur » à la place
+  const known = rows(items).filter((g) => !num(g.gradeneedsupdate));
+  const list = known
     .filter((g) => g.itemtype !== 'course' && g.itemtype !== 'category')
-    .filter((g) => g.graderaw !== null && g.graderaw !== undefined)
     .map((g) => {
-      const grade = oneLine(g.gradeformatted); // Moodle y met parfois une icône (« ✓ Réussi »)
+      // Moodle y met parfois une icône (« ✓ Réussi »). '' : l'enseignant a laissé un commentaire, sans note
+      const grade = g.graderaw !== null && g.graderaw !== undefined ? oneLine(g.gradeformatted) : '';
       const isNumber = /^-?\d+(?:[.,]\d+)?$/.test(grade);
       const percentage = oneLine(g.percentageformatted);
       return {
@@ -357,8 +359,9 @@ function normalizeGrades(items) {
         time: num(g.gradedategraded) || num(g.gradedatesubmitted),
         moduleId: g.cmid || null,
       };
-    });
-  const total = rows(items).find((g) => g.itemtype === 'course');
+    })
+    .filter((g) => g.grade || g.feedback);
+  const total = known.find((g) => g.itemtype === 'course');
   const totalText = total ? oneLine(total.gradeformatted) : '';
   return { grades: list, courseGrade: totalText && totalText !== '-' ? totalText : null };
 }
@@ -567,6 +570,12 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
       course.announcements = course.announcements.concat(rows(results[i].value.discussions).map((d) => normalizeAnnouncement(d, f)));
     });
     for (const c of awake) if (!broken.has(c.id)) c.announcements.sort((a, b) => b.time - a.time);
+  }
+  // Forums dont la liste est pleine : les annonces plus anciennes ne sont que sur Moodle
+  for (const c of courses) {
+    const counts = new Map();
+    for (const a of c.announcements) counts.set(a.forumId, (counts.get(a.forumId) || 0) + 1);
+    c.fullForums = [...counts].filter(([id, n]) => id && n >= NEWS_PER_FORUM).map(([id]) => id);
   }
 
   // Devoirs : énoncés joints et consignes
@@ -815,9 +824,11 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
       const key = `g:${c.id}:${g.id}`;
       const before = known(key);
       // oneLine : les anciens instantanés contenaient la note avec son HTML
-      const isNew = firstGrades ? recent(g.time) : before === undefined || oneLine(before) !== String(g.grade);
+      // Commentaire sans note : les anciennes versions de l'appli ne le montraient pas, il n'est donc pas forcément nouveau
+      const isNew = firstGrades || (before === undefined && !g.grade) ? recent(g.time)
+        : before === undefined || (!!g.grade && oneLine(before) !== String(g.grade));
       // La date : une note corrigée puis remise à sa première valeur est encore une nouveauté
-      if (isNew) items.push({ key: `${key}:${g.grade}@${g.time}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, time: when(g.time, firstGrades) });
+      if (isNew) items.push({ key: `${key}:${g.grade}@${g.time}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, ...(g.grade ? {} : { text: cut(g.feedback, 400) }), time: when(g.time, firstGrades) });
     }
   }
 
@@ -883,7 +894,7 @@ const NT = {
     hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
     newFolder: 'Nouveau dossier', newFile: 'Nouveau fichier', newActivity: 'Nouvelle activité',
     newFiles: (n) => (n > 1 ? `${n} nouveaux fichiers` : 'Nouveau fichier'), updated: (n) => (n > 1 ? `${n} fichiers mis à jour` : 'Fichier mis à jour'),
-    announcement: 'Annonce', grade: 'Nouvelle note', many: (c, n) => `${c} : ${n} nouveautés`, others: (n) => `Et ${n} autres cours mis à jour`,
+    announcement: 'Annonce', grade: 'Nouvelle note', feedback: 'Nouveau commentaire', many: (c, n) => `${n} nouveautés · ${c}`, others: (n) => `Et ${n} autres cours mis à jour`,
     due: (left, when, course) => `À rendre dans ${left} (${when})${course ? ' · ' + course : ''}`,
   },
   en: {
@@ -893,7 +904,7 @@ const NT = {
     hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
     newFolder: 'New folder', newFile: 'New file', newActivity: 'New activity',
     newFiles: (n) => (n > 1 ? `${n} new files` : 'New file'), updated: (n) => (n > 1 ? `${n} files updated` : 'File updated'),
-    announcement: 'Announcement', grade: 'New grade', many: (c, n) => `${c}: ${n} updates`, others: (n) => `And ${n} more courses updated`,
+    announcement: 'Announcement', grade: 'New grade', feedback: 'New feedback', many: (c, n) => `${n} updates · ${c}`, others: (n) => `And ${n} more courses updated`,
     due: (left, when, course) => `Due in ${left} (${when})${course ? ' · ' + course : ''}`,
   },
   he: {
@@ -903,7 +914,7 @@ const NT = {
     hours: (h, m) => (m ? `${h}:${m} שע׳` : `${h} שע׳`), minutes: (m) => `${m} דק׳`,
     newFolder: 'תיקייה חדשה', newFile: 'קובץ חדש', newActivity: 'פעילות חדשה',
     newFiles: (n) => (n > 1 ? `${n} קבצים חדשים` : 'קובץ חדש'), updated: (n) => (n > 1 ? `${n} קבצים עודכנו` : 'קובץ עודכן'),
-    announcement: 'הודעה', grade: 'ציון חדש', many: (c, n) => `${c}: ${n} עדכונים`, others: (n) => `ועוד ${n} קורסים עודכנו`,
+    announcement: 'הודעה', grade: 'ציון חדש', feedback: 'משוב חדש', many: (c, n) => `${n} עדכונים · ${c}`, others: (n) => `ועוד ${n} קורסים עודכנו`,
     due: (left, when, course) => `להגשה בעוד ${left} (${when})${course ? ' · ' + course : ''}`,
   },
 };
@@ -924,12 +935,13 @@ function describeItem(i, lang) {
   const T = tx(lang);
   const files = i.files || [];
   const names = files.slice(0, 3).map((f) => f.name).join(', ') + (files.length > 3 ? '…' : '');
+  const text = i.title + (i.text ? ` : ${cut(i.text.replace(/\s+/g, ' '), 140)}` : '');
   switch (i.type) {
     case 'new_module': return { label: i.modname === 'folder' ? T.newFolder : i.modname === 'resource' ? T.newFile : T.newActivity, text: i.title + (names && i.modname === 'folder' ? ` (${names})` : '') };
     case 'new_files': return { label: T.newFiles(files.length), text: `${names} — ${i.title}` };
     case 'updated_files': return { label: T.updated(files.length), text: `${names} — ${i.title}` };
-    case 'announcement': return { label: T.announcement, text: i.title + (i.text ? ` : ${cut(i.text.replace(/\s+/g, ' '), 140)}` : ''), short: true };
-    case 'grade': return { label: T.grade, text: `${i.title} : ${i.grade}${i.max ? ' / ' + Number(i.max) : ''}`, short: true };
+    case 'announcement': return { label: T.announcement, text, short: true };
+    case 'grade': return i.grade ? { label: T.grade, text: `${i.title} : ${i.grade}${i.max ? '/' + Number(i.max) : ''}`, short: true } : { label: T.feedback, text, short: true };
     default: return { label: 'Moodle', text: i.title };
   }
 }
@@ -941,6 +953,8 @@ function courseTag(data, courseId) {
 }
 
 /** Regroupe les nouveautés par cours : une notification par cours (au plus `max`), plus un résumé si besoin. */
+// Une notification suit le sens de lecture de son premier mot : le nom du cours, souvent en hébreu, vient donc après la phrase
+// (« 3 nouveautés · Cours » : dans l'autre sens, on lirait « nouveautés 3 »). De même, « 85/100 » s'écrit sans espaces.
 function buildNotifications(items, data, max = 4, lang = 'fr') {
   const T = tx(lang);
   const groups = new Map();
@@ -950,8 +964,10 @@ function buildNotifications(items, data, max = 4, lang = 'fr') {
     groups.get(k).push(i);
   }
   const out = [];
+  const names = [];
   for (const [courseId, list] of groups) {
     const name = courseTag(data, courseId) || 'Moodle';
+    names.push(name);
     if (list.length === 1) {
       const d = describeItem(list[0], lang);
       out.push({ courseId, title: `${d.label} · ${name}`, body: d.text });
@@ -963,8 +979,8 @@ function buildNotifications(items, data, max = 4, lang = 'fr') {
     }
   }
   if (out.length > max) {
-    const rest = out.splice(max - 1);
-    out.push({ courseId: 0, title: T.others(rest.length), body: rest.map((n) => n.title).join(' · ') });
+    const rest = names.slice(max - 1);
+    out.splice(max - 1, rest.length, { courseId: 0, title: T.others(rest.length), body: rest.join(' · ') });
   }
   return out;
 }

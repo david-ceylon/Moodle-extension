@@ -490,8 +490,13 @@ test('notifications : nom court du cours, texte court compréhensible seul', () 
   assert.deepStrictEqual(S.buildNotifications([items[0]], data, 4, 'fr'), [{ courseId: 1, title: 'Nouvelle note · Algèbre', body: 'TP 1 : A' }]);
   assert.strictEqual(S.buildNotifications([items[1]], data, 4, 'fr')[0].title, '2 fichiers mis à jour · Algèbre');
   const grouped = S.buildNotifications(items, data, 4, 'fr')[0];
-  assert.strictEqual(grouped.title, 'Algèbre : 2 nouveautés');
+  assert.strictEqual(grouped.title, '2 nouveautés · Algèbre'); // la phrase d'abord : un cours en hébreu mettrait les mots dans le désordre
   assert.ok(grouped.body.includes('TP 1') && grouped.body.includes('TD'));
+  // Trop de cours d'un coup : les derniers sont regroupés
+  const five = [1, 2, 3, 4, 5];
+  const many = S.buildNotifications(five.map((id) => ({ type: 'grade', courseId: id, title: 'Quiz', grade: '85', max: 100 })), { courses: five.map((id) => ({ id, shortname: `C${id}` })) }, 4, 'fr');
+  assert.strictEqual(many[0].body, 'Quiz : 85/100');
+  assert.deepStrictEqual([many.length, many[3]], [4, { courseId: 0, title: 'Et 2 autres cours mis à jour', body: 'C4 · C5' }]);
 });
 
 // ---------------------------------------------------------------------------
@@ -566,6 +571,37 @@ test('devoirs : à la mise à jour de l’appli, les énoncés qu’elle ne mont
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['new_files:Devoir 50']);
 });
 
+test('commentaire de l’enseignant sans note : affiché et signalé, puis la note quand elle arrive', async () => {
+  const m = fakeMoodle();
+  const item = (id, extra) => ({ id, itemname: `Devoir ${id}`, itemtype: 'mod', graderaw: null, gradeformatted: '-', percentageformatted: '-', gradedategraded: NOW - 100 * DAY, feedback: '', ...extra });
+  const total = (extra) => ({ id: 9, itemtype: 'course', gradeformatted: '80,00', ...extra });
+  m.grades[1] = [item(1), item(2, { feedback: '<p>Ancien commentaire</p>' }), item(3), total()];
+  // Ancienne version de l'appli : elle ne connaissait pas ces commentaires
+  const old = { on: 0 };
+  for (const c of [1, 2]) for (const x of m.contents[c][0].modules) { old[`m:${x.id}`] = 1; for (const f of x.contents) old[`f:${x.id}:/${f.filename}`] = f.timemodified; }
+  const store = { snapshot: old, feed: [], lastSync: NOW - DAY };
+  assert.deepStrictEqual(titles(await sync(m, store, NOW)), []);
+  const grades = () => store.data.courses[0].grades.map((g) => [g.name, g.grade, g.feedback]);
+  assert.deepStrictEqual(grades(), [['Devoir 2', '', 'Ancien commentaire']]);
+
+  m.grades[1][0] = item(1, { feedback: '<p>Bon début,<br>à compléter.</p>', gradedategraded: NOW + HOUR });
+  let r = await sync(m, store, NOW + 2 * HOUR);
+  assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.title, i.grade, i.text]), [['grade', 'Devoir 1', '', 'Bon début,\nà compléter.']]);
+  assert.deepStrictEqual(S.buildNotifications(r.newItems, store.data).map((n) => [n.title, n.body]), [['Nouveau commentaire · INF1', 'Devoir 1 : Bon début, à compléter.']]);
+
+  // La note est recalculée par Moodle (« Erreur » pendant ce temps), puis arrive
+  Object.assign(m.grades[1][0], { gradeneedsupdate: 1, gradeformatted: 'Erreur' });
+  m.grades[1][3] = total({ gradeneedsupdate: 1, gradeformatted: 'Erreur' });
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 3 * HOUR)), []);
+  assert.deepStrictEqual([grades().length, store.data.courses[0].courseGrade], [1, null]);
+  Object.assign(m.grades[1][0], { gradeneedsupdate: 0, graderaw: 85, gradeformatted: '85,00', grademax: 100 });
+  r = await sync(m, store, NOW + 4 * HOUR);
+  assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.title, i.grade, i.text]), [['grade', 'Devoir 1', '85,00', undefined]]);
+  // Note retirée, commentaire gardé : ce n'est pas une nouveauté
+  Object.assign(m.grades[1][0], { graderaw: null, gradeformatted: '-' });
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 5 * HOUR)), []);
+});
+
 test('échéances : toutes celles du semestre, même si Moodle les donne 50 par 50', async () => {
   const m = fakeMoodle();
   m.events = Array.from({ length: 120 }, (_, i) => ({ id: 900 + i, name: `Devoir ${i}`, timesort: NOW + i * HOUR, course: m.courses[0], url: 'https://m.test/mod/assign/view.php?id=5' }));
@@ -611,6 +647,7 @@ test('annonce épinglée, plus vieille que les autres : une annonce oubliée ne 
   m.discussions[10] = [pinned, ...list];
   const store = {};
   await sync(m, store, NOW);
+  assert.deepStrictEqual(store.data.courses.map((c) => c.fullForums), [[10], []], 'il y en a de plus anciennes sur Moodle');
   m.discussions[10] = [pinned, ...list.slice(1)]; // une annonce supprimée : la suivante entre dans la liste
   assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
 });

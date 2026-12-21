@@ -19,6 +19,7 @@ const { buildMcpServer } = require('./tools');
  * @param {string} [config.authSecret]
  * @param {number} [config.cacheSeconds]
  * @param {string} [config.timeZone]
+ * @param {boolean} [config.onFly]          runs behind Fly.io's proxy
  */
 function createApp(config) {
   const publicUrl = config.publicUrl.replace(/\/+$/, '');
@@ -31,7 +32,15 @@ function createApp(config) {
   });
 
   const app = express();
-  app.set('trust proxy', 1); // behind Fly's proxy: needed for per-IP rate limiting
+  // Per-IP rate limits need the visitor's address. On Fly.io the last address of X-Forwarded-For is the one of the app itself:
+  // the visitor's is in Fly-Client-IP, which Fly's proxy always sets (elsewhere, anyone could forge that header).
+  app.set('trust proxy', 1);
+  if (config.onFly) {
+    app.use((req, _res, next) => {
+      if (req.headers['fly-client-ip']) req.headers['x-forwarded-for'] = req.headers['fly-client-ip'];
+      next();
+    });
+  }
   app.disable('x-powered-by');
 
   app.get('/', (_req, res) => res.type('text').send('Moodle+ MCP server. Add ' + mcpUrl.href + ' as a custom connector in Claude.'));

@@ -580,7 +580,7 @@ function describe(item) {
     case 'new_files': return [item.modname === 'folder' ? 'folder' : 'file', t('feed.newFiles', n)];
     case 'updated_files': return ['refresh', t('feed.updatedFiles', n)];
     case 'announcement': return ['megaphone', t('feed.announcement', isolate(item.author))];
-    case 'grade': return ['award', t('feed.grade')];
+    case 'grade': return ['award', item.grade ? t('feed.grade') : t('feed.feedback')];
     default: return ['bell', t('feed.notification')];
   }
 }
@@ -619,7 +619,7 @@ function FeedItem({ item, ctx }) {
           <span class="faint nowrap">${fmtRelative(item.time)}</span>
         </div>
         <h3 class="feed-title" dir="auto" ...${press(open)}>${item.title}</h3>
-        ${item.type === 'grade' && html`<div style=${{ marginTop: '4px' }}><${Grade} grade=${item.grade} max=${item.max} /></div>`}
+        ${item.type === 'grade' && item.grade && html`<div style=${{ marginTop: '4px' }}><${Grade} grade=${item.grade} max=${item.max} /></div>`}
         ${item.text && html`<p class="feed-text" dir="auto">${preview(item.text)}</p>`}
         ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} onUse=${read} kept=${'feed:all:' + item.id} />`}
         <div class="feed-actions">
@@ -1054,14 +1054,17 @@ function CourseView({ course, ctx, state, route, counts }) {
                 ${a.message && html`<p class="feed-text" dir="auto">${preview(a.message)}</p>`}
                 ${a.attachments?.length > 0 && html`<div class="row small muted" style=${{ marginTop: '6px' }}><${Icon} name="files" cls="sm" /> ${t('courses.files', a.attachments.length)}</div>`}
               </div>
-            </div>`)
+            </div>`).concat((course.fullForums || []).map((id) => html`
+            <button key=${`forum${id}`} class="btn" onClick=${() => ctx.openInMoodle(`${ctx.siteUrl}/mod/forum/view.php?f=${id}`)}><${Icon} name="external" cls="sm" /> ${t('course.olderNews')}</button>`))
         : html`<${EmptyPart} course=${course} part="A" icon="megaphone" title=${t('course.noAnnouncements')} text=${t('course.noAnnouncementsText')} />`)}
 
-      ${tab === 'grades' && html`<${GradesList} course=${course} />`}
+      ${tab === 'grades' && html`<${GradesList} course=${course} ctx=${ctx} />`}
     </div>`;
 }
 
-function GradesList({ course }) {
+/** Le commentaire est donné sans ses liens, et la copie corrigée n'est que sur Moodle : un bouton mène à l'activité. */
+function GradesList({ course, ctx }) {
+  const url = new Map(course.sections.flatMap((s) => s.modules).map((m) => [m.id, m.url]));
   if (!course.grades.length) return html`<${EmptyPart} course=${course} part="G" icon="award" title=${t('grades.none')} text=${t('grades.noneText')} />`;
   return html`
     <div class="card">
@@ -1073,7 +1076,8 @@ function GradesList({ course }) {
             <div class="faint small"><${Meta} items=${[g.time ? t('grades.graded', fmtRelative(g.time)) : '', g.percentage && g.percentage !== '-' ? g.percentage.replace(/\s+%/, '\u00a0%') : '']} /></div>
             ${g.feedback && html`<div class="muted small feedback align" dir="auto">💬 ${preview(g.feedback)}</div>`}
           </div>
-          <div class="nowrap"><${Grade} grade=${g.grade} max=${g.max} /></div>
+          ${g.grade && html`<div class="nowrap"><${Grade} grade=${g.grade} max=${g.max} /></div>`}
+          ${url.get(g.moduleId) && html`<button class="btn sm ghost icon-only" title=${t('common.openInMoodle')} onClick=${() => ctx.openInMoodle(url.get(g.moduleId))}><${Icon} name="external" cls="sm" /></button>`}
         </div>`)}
     </div>`;
 }
@@ -1120,7 +1124,7 @@ function GradesView({ ctx }) {
             <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2 class="clamp" dir="auto" title=${c.fullname}>${courseName(c)}</h2>
             ${c.courseGrade && html`<span class="pill" style=${{ marginInlineStart: 'auto' }}>${t('grades.total', isolate(c.courseGrade))}</span>`}
           </div>
-          ${c.grades.length > 0 && html`<${GradesList} course=${c} />`}
+          ${c.grades.length > 0 && html`<${GradesList} course=${c} ctx=${ctx} />`}
         </div>`)}
     </div>`;
 }
@@ -1276,12 +1280,12 @@ function SettingsModal({ state, ctx, onClose }) {
     <//>`;
 }
 
-function AnnouncementModal({ ctx, state, courseId, id, item, onClose }) {
+function AnnouncementModal({ ctx, courseId, id, item, onClose }) {
   const course = ctx.course(courseId);
   const full = course?.announcements.find((x) => x.id === id);
   // Trop ancienne (ou supprimée) pour être encore dans la liste du cours : on montre ce que le fil en a gardé
   const a = full || { subject: item?.title || t('feed.announcement', ''), message: item?.text || '', author: item?.author, time: item?.time, attachments: [] };
-  const url = `${state.data.site.url}/mod/forum/discuss.php?d=${id}`;
+  const url = `${ctx.siteUrl}/mod/forum/discuss.php?d=${id}`;
   return html`
     <${Overlay} onClose=${onClose}>
       <div class="card modal wide">
@@ -1500,6 +1504,7 @@ function App() {
     course: (id) => byId.get(id),
     color: (id) => colors.get(id) || '#8a91a3',
     fileCount: (id) => fileCounts.get(id) || 0,
+    siteUrl: state?.data?.site?.url,
     toast, go, replace,
     openPalette: () => setOverlay({ type: 'search' }),
     openSettings: () => setOverlay({ type: 'settings' }),
@@ -1598,7 +1603,7 @@ function App() {
     ${overlay?.type === 'pairing' && html`<${PairingModal} ctx=${ctx} onClose=${close} />`}
     ${overlay?.type === 'search' && data && html`<${Palette} ctx=${ctx} onClose=${close} />`}
     ${overlay?.type === 'settings' && html`<${SettingsModal} state=${state} ctx=${ctx} onClose=${close} />`}
-    ${overlay?.type === 'announcement' && data && html`<${AnnouncementModal} ctx=${ctx} state=${state} courseId=${overlay.courseId} id=${overlay.id} item=${overlay.item} onClose=${close} />`}
+    ${overlay?.type === 'announcement' && data && html`<${AnnouncementModal} ctx=${ctx} courseId=${overlay.courseId} id=${overlay.id} item=${overlay.item} onClose=${close} />`}
     ${toastZone}`;
 }
 

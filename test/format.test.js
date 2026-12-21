@@ -60,7 +60,7 @@ test('nombres : pluriels, tailles, pourcentages', async () => {
 });
 
 test('dates : hier, demain, changement d’heure, année', async () => {
-  const { setLang, dayDiff, dayLabel, fmtRelative, at: dateAt } = await load();
+  const { t, setLang, dayDiff, dayLabel, fmtRelative, at: dateAt } = await load();
   setLang('fr');
   const now = at('2026-03-26T23:30:00'); // les horloges avancent dans la nuit : le 27 mars ne dure que 23 h
   assert.strictEqual(dayDiff(at('2026-03-27T00:05:00'), now), 1);
@@ -81,6 +81,14 @@ test('dates : hier, demain, changement d’heure, année', async () => {
   assert.strictEqual(plain(fmtRelative(at('2026-03-26T23:00:00'), at('2026-03-27T01:00:00'))), 'il y a 2 heures');
   setLang('he');
   assert.strictEqual(plain(fmtRelative(at('2026-03-26T21:20:00'), now)), 'לפני שעתיים');
+  // Dans une phrase : « Noté il y a 3 jours », mais « Noté le 2 janv. 2026 »
+  const graded = (lang, date) => { setLang(lang); return plain(t('grades.graded', fmtRelative(at(date), now))); };
+  assert.strictEqual(graded('fr', '2026-01-02T10:00:00'), 'Noté le 2 janv. 2026');
+  assert.strictEqual(graded('fr', '2026-03-22T10:00:00'), 'Noté il y a 4 jours');
+  assert.strictEqual(graded('en', '2026-01-02T10:00:00'), 'Graded on 2 Jan 2026');
+  assert.strictEqual(graded('en', '2026-03-22T10:00:00'), 'Graded 4 days ago');
+  assert.match(graded('he', '2026-01-02T10:00:00'), /^נבדק ב-2 /);
+  assert.match(graded('he', '2026-03-22T10:00:00'), /^נבדק לפני /);
 });
 
 test('temps restant avant une échéance', async () => {

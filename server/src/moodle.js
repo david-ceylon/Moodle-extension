@@ -465,10 +465,12 @@ class MoodleService {
   async announcements({ course, limit = 10, since } = {}) {
     const data = await this.getData();
     const list = [];
-    for (const c of this.coursesFor(data, course)) {
+    const courses = this.coursesFor(data, course);
+    for (const c of courses) {
       for (const a of c.announcements) if (!since || a.time >= since) list.push({ c, a });
     }
     list.sort((x, y) => y.a.time - x.a.time);
+    const more = courses.some((c) => c.fullForums.length) ? 'Only the latest announcements of each forum are available here: older ones can be read on Moodle.' : '';
     const describe = (max) => list.slice(0, limit).map(({ c, a }) => ({
       course: this.courseRef(c),
       subject: a.subject,
@@ -479,7 +481,12 @@ class MoodleService {
       attachments: a.attachments && a.attachments.length ? a.attachments.map((f) => ({ name: f.name, url: this.publicUrl(f.url) })) : undefined,
       url: `${this.siteUrl}/mod/forum/discuss.php?d=${a.id}`,
     }));
-    const answer = (items, note) => ({ count: items.length, total: list.length, note, announcements: items });
+    const answer = (items, short = '') => ({
+      count: items.length,
+      total: list.length,
+      note: [short, items.length === list.length && more].filter(Boolean).join(' ') || undefined,
+      announcements: items,
+    });
     return fit([
       () => answer(describe(Infinity)),
       () => answer(fitList(describe(2500)), 'Long messages are shortened: ask for one course with a small limit to read them in full.'),
@@ -487,7 +494,7 @@ class MoodleService {
   }
 
   grade(g, feedback) {
-    return { item: g.name, grade: g.grade, out_of: g.max ? Number(g.max) : undefined, percentage: g.percentage || undefined, feedback: g.feedback ? cut(g.feedback, feedback) : undefined };
+    return { item: g.name, grade: g.grade || undefined, out_of: g.max ? Number(g.max) : undefined, percentage: g.percentage || undefined, feedback: g.feedback ? cut(g.feedback, feedback) : undefined };
   }
 
   async grades({ course } = {}) {
