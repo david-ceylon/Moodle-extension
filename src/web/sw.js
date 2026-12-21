@@ -1,7 +1,7 @@
 // Service worker : garde l'interface en cache pour qu'elle s'ouvre même hors connexion ou avec un réseau très lent.
 // Les appels à Moodle (autre domaine) ne sont jamais interceptés.
 const CACHE = 'moodleplus-__BUILD__';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'web-bridge.js', 'vendor/htm-preact.js', 'shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'i18n.js', 'manifest.webmanifest', 'icon-192.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'web-bridge.js', 'vendor/htm-preact.js', 'shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'i18n.js', 'format.js', 'manifest.webmanifest', 'icon-192.png'];
 const SLOW = 4000; // ms avant d'afficher la copie enregistrée si le réseau ne répond pas
 
 self.addEventListener('install', (e) => {

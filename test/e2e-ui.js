@@ -1,0 +1,335 @@
+'use strict';
+/**
+ * Test de l'interface avec un grand campus inventé (66 cours, noms en hébreu, un cours de 999 fichiers) :
+ * textes hébreux bien alignés, rien qui dépasse de l'écran du téléphone, « lu » seulement quand on lit, retour en arrière,
+ * recherche, liens des annonces, panne de Moodle, session expirée…
+ *   WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js [début du nom d'un test]
+ */
+const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { chromium } = require('playwright');
+const mock = require('./mock-moodle-server');
+const { createCampus } = require('./campus');
+
+const WEB = path.join(__dirname, '..', 'dist-web');
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
+const DESKTOP = { viewport: { width: 1280, height: 860 } };
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+const tests = [];
+const test = (name, options, fn) => tests.push({ name, options, fn });
+
+// ---------------------------------------------------------------------------
+test('première synchronisation : la progression est affichée', { slow: 60, ready: false }, async ({ page }) => {
+  await page.waitForSelector('.first-sync');
+  await page.waitForFunction(() => /\d+ \/ 66/.test(document.querySelector('.first-sync')?.textContent || ''));
+  assert.match(await page.textContent('.first-sync'), /^\s*Cours \d+ \/ 66/);
+  await page.waitForSelector('.feed-item');
+});
+
+for (const lang of ['fr', 'he']) {
+  test(`${lang} : noms de cours sans code, textes alignés du même côté`, { lang }, async ({ page }) => {
+    const names = await page.locator('.course-nav .nav-item').allTextContents();
+    assert.equal(names.length, 66);
+    assert.ok(!names.some((n) => /^\s*\d{6}\./.test(n)), 'le code ne doit plus précéder le nom du cours');
+    // Bord du texte (et non de la boîte) par rapport au bord de la colonne
+    const gaps = await page.evaluate((rtl) => [...document.querySelectorAll('.feed-title, .feed-text')].map((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const pieces = [...range.getClientRects()];
+      const line = pieces.filter((r) => Math.abs(r.top - pieces[0].top) < 5); // 1re ligne : un morceau par langue
+      const box = el.getBoundingClientRect();
+      return Math.abs(rtl ? box.right - Math.max(...line.map((r) => r.right)) : Math.min(...line.map((r) => r.left)) - box.left);
+    }), lang === 'he');
+    assert.ok(gaps.length > 20);
+    assert.ok(Math.max(...gaps) < 3, `texte décalé de ${Math.max(...gaps)} px`);
+  });
+
+  test(`${lang} : rien ne dépasse de l'écran du téléphone`, { lang, context: PHONE }, async ({ page }) => {
+    const outside = () => page.evaluate(() => {
+      const scrolls = (el) => el && (['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !el.matches('.content') ? true : scrolls(el.parentElement));
+      return [...document.querySelectorAll('.topbar *, .content *, .modal *, .palette *')]
+        .filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && !scrolls(el.parentElement) && !el.closest('.ellipsis, .feed-text'); })
+        .map((el) => `${el.tagName}.${el.className}`.slice(0, 80));
+    });
+    const tab = (i) => page.locator('.bottom-nav button').nth(i).click();
+    for (const i of [0, 1, 2, 3, 4]) {
+      await tab(i);
+      await page.waitForTimeout(80);
+      assert.deepEqual(await outside(), [], `écran n° ${i + 1}`);
+    }
+    await tab(2);
+    await page.locator('.course-card').nth(1).click();
+    for (const i of [0, 1, 2, 3]) {
+      await page.locator('.tab').nth(i).click();
+      await page.waitForTimeout(80);
+      assert.deepEqual(await outside(), [], `cours, onglet n° ${i + 1}`);
+    }
+    await page.locator('.tab').nth(2).click();
+    await page.locator('.feed-item').nth(3).click(); // la plus longue annonce
+    assert.deepEqual(await outside(), [], 'annonce');
+    await page.locator('.modal button[title]').nth(1).click();
+    await page.locator('.topbar .mobile-only').click();
+    await page.waitForSelector('.modal .setting');
+    assert.deepEqual(await outside(), [], 'réglages');
+  });
+}
+
+test('survol : lu seulement si la souris reste sur la nouveauté', {}, async ({ page }) => {
+  const item = page.locator('.feed-item').nth(1);
+  await item.scrollIntoViewIfNeeded();
+  await item.hover();
+  await page.waitForTimeout(500);
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(2600);
+  assert.match(await item.getAttribute('class'), /unread/, 'la souris n’a fait que passer');
+  await item.hover();
+  await page.waitForTimeout(2800);
+  assert.doesNotMatch(await item.getAttribute('class'), /unread/);
+});
+
+test('« Non lues seulement » : ce qu’on lit reste en place', {}, async ({ page }) => {
+  await page.locator('.toolbar .switch').click();
+  const titles = await page.locator('.feed-title').allTextContents();
+  await page.locator('.feed-item').nth(2).locator('button:has-text("Marquer comme lu")').click();
+  await page.waitForSelector('.feed-item:not(.unread)');
+  assert.deepEqual(await page.locator('.feed-title').allTextContents(), titles);
+  await page.click('.chip:has-text("Annonces")');
+  await page.click('.chip:has-text("Tout")');
+  assert.equal(await page.locator('.feed-item:not(.unread)').count(), 0);
+  await page.click('text=Tout marquer comme lu');
+  await page.waitForSelector('.empty');
+});
+
+test('retour : écran, filtre et position retrouvés', {}, async ({ page }) => {
+  await page.click('.chip:has-text("Activités")');
+  await page.click('.chip:has-text("Fichiers")');
+  const count = await page.locator('.feed-item').count();
+  await page.locator('.content').evaluate((el) => { el.scrollTop = 1500; });
+  const title = page.locator('.feed-item').nth(5).locator('.feed-title');
+  await title.scrollIntoViewIfNeeded();
+  const before = await page.locator('.content').evaluate((el) => el.scrollTop);
+  await title.click();
+  await page.waitForSelector('.course-hero');
+  await page.waitForTimeout(900); // défilement vers le dossier concerné
+  const box = await page.locator('.module.is-new').first().boundingBox();
+  assert.ok(box.y > 0 && box.y < 860, 'le dossier concerné est visible');
+  await page.goBack();
+  await page.waitForSelector('.feed-item');
+  assert.equal(await page.locator('.content').evaluate((el) => el.scrollTop), before);
+  assert.equal(await page.locator('.feed-item').count(), count);
+  assert.match(await page.locator('.chip.active').textContent(), /Fichiers/);
+  // Le bouton « retour » de l'appli fait la même chose ; ouvrir l'écran par le menu repart de zéro
+  await page.goForward();
+  await page.click('.topbar button[title="Retour"]');
+  await page.waitForSelector('.feed-item');
+  await page.click('.nav-item:has-text("Mes cours")');
+  await page.click('.nav-item:has-text("Nouveautés")');
+  assert.match(await page.locator('.chip.active').textContent(), /Tout/);
+  assert.equal(await page.locator('.content').evaluate((el) => el.scrollTop), 0);
+});
+
+test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ page, opened, origin }) => {
+  await page.locator('.feed-item:has(.feed-title:has-text("Changement de salle"))').first().locator('.feed-title').click();
+  await page.click('.modal a:has-text("Plan du bâtiment")');
+  await page.click('.modal button:has-text("Ouvrir dans Moodle")');
+  const urls = await opened();
+  assert.equal(urls[0], 'https://exemple.test/plan');
+  assert.ok(urls[1].startsWith(`${origin}/mod/forum/discuss.php?d=`), urls[1]);
+  // Sélection de texte qui se termine en dehors de la fenêtre : elle reste ouverte
+  const text = await page.locator('.announcement-body p').first().boundingBox();
+  await page.mouse.move(text.x + text.width - 5, text.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(40, 500, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await page.locator('.modal').count(), 1);
+  await page.mouse.click(40, 500);
+  assert.equal(await page.locator('.modal').count(), 0);
+  // « Retour » ferme d'abord la fenêtre, puis change d'écran
+  await page.click('.nav-item:has-text("Échéances")');
+  await page.click('.user-card button');
+  await page.goBack();
+  await page.waitForSelector('.modal', { state: 'detached' });
+  assert.equal(await page.textContent('.topbar h1'), 'Échéances');
+  await page.goBack();
+  await page.waitForSelector('.feed-item');
+});
+
+test('annonces sans texte ou sous forme de tableau', {}, async ({ page }) => {
+  await page.locator('.course-nav .nav-item').first().click();
+  await page.click('.tab:has-text("Annonces")');
+  await page.click('.feed-item:has-text("Enregistrement du cours")');
+  await page.waitForSelector('.modal .file');
+  await page.keyboard.press('Escape');
+  await page.click('.feed-item:has-text("לוח מבחנים")');
+  assert.match(await page.textContent('.announcement-body'), /תאריך \| שעה \| חדר/);
+});
+
+test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {}, async ({ page }) => {
+  await page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first().click();
+  assert.match(await page.textContent('.course-hero'), /999 fichiers/);
+  const folder = page.locator('.module:has-text("חומרי קריאה")');
+  assert.equal(await folder.locator('.file').count(), 6);
+  await folder.locator('.files-more').click();
+  assert.equal(await folder.locator('.file').count(), 8);
+  await page.click('.tab:has-text("Fichiers")');
+  assert.equal(await page.locator('.files-table tbody tr').count(), 100);
+  await page.click('.files-table th:has-text("Nom") button');
+  await page.fill('.toolbar input', 'תיקייה 12 annexe');
+  const names = await page.locator('.files-table .file-name').allTextContents();
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })));
+  await page.fill('.toolbar input', '');
+  await page.locator('.content').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForFunction(() => document.querySelectorAll('.files-table tbody tr').length > 100);
+});
+
+test('recherche : clavier hébreu, flèches, accents', {}, async ({ page, opened }) => {
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ל', code: 'KeyK', ctrlKey: true, bubbles: true })));
+  await page.waitForSelector('.palette input:focus');
+  await page.keyboard.type('phonetique COMPAREE');
+  await page.waitForFunction(() => document.querySelector('.result.sel')?.textContent.includes('Phonétique comparée'));
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.course-hero:has-text("Phonétique comparée")');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('fiche de lecture 3');
+  await page.waitForSelector('.result-group:has-text("Fichiers")');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  const label = await page.textContent('.result.sel');
+  await page.keyboard.press('Enter');
+  assert.match(decodeURIComponent((await opened())[0]), /Fiche de lecture 3\.docx/, label);
+  assert.equal(await page.locator('.palette').count(), 0);
+});
+
+test('panne de Moodle : signalée, données gardées, « Réessayer »', {}, async ({ page, server }) => {
+  server.down = true;
+  await page.click('button[title="Synchroniser maintenant"]');
+  await page.waitForSelector('.notice:has-text("Synchronisation impossible")', { timeout: 20000 });
+  assert.match(await page.textContent('.notice'), /Moodle rencontre un problème/);
+  assert.ok(await page.locator('.feed-item').count() > 20);
+  server.down = false;
+  await page.click('.notice button');
+  await page.waitForSelector('.notice', { state: 'detached' });
+});
+
+test('session expirée : hors ligne, puis reconnexion sans rien perdre', {}, async ({ page, server, link }) => {
+  await page.locator('.feed-item').first().locator('button:has-text("Marquer comme lu")').click();
+  await page.waitForFunction(() => document.querySelectorAll('.feed-item:not(.unread)').length === 1);
+  server.expired = true;
+  await page.click('button[title="Synchroniser maintenant"]');
+  await page.waitForSelector('.login-card:has-text("Jumelage expiré")');
+  assert.equal(await page.locator('.toast.error').count(), 0, 'pas de second message par-dessus');
+  await page.click('text=Continuer hors ligne');
+  await page.waitForSelector('.feed-item');
+  await page.click('.notice:has-text("expiré") button');
+  server.expired = false;
+  await page.fill('.login-card input', link); // lien collé : la connexion part toute seule
+  await page.waitForSelector('.feed-item');
+  await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
+  assert.equal(await page.locator('.feed-item:not(.unread)').count(), 1, 'les éléments lus sont gardés');
+  assert.equal(await page.locator('.notice').count(), 0);
+});
+
+test('un écran qui plante ne bloque pas le reste', { corrupt: true }, async ({ page }) => {
+  await page.click('.nav-item:has-text("Notes")');
+  await page.waitForSelector('.empty:has-text("Un problème est survenu")');
+  await page.click('.nav-item:has-text("Échéances")');
+  await page.waitForSelector('.deadline-row');
+}, { quiet: true });
+
+test('déconnexion : confirmée, et rien ne reste', {}, async ({ page }) => {
+  await page.click('.nav-item:has-text("Échéances")');
+  await page.locator('.course-nav .nav-item').first().click();
+  page.once('dialog', (d) => d.dismiss());
+  await page.click('.user-card button');
+  await page.click('.modal button:has-text("Se déconnecter")');
+  assert.equal(await page.locator('.modal').count(), 1, 'refusée : on reste connecté');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.modal button:has-text("Se déconnecter")');
+  await page.waitForSelector('.login-card');
+  await page.reload();
+  await page.waitForSelector('.login-card');
+  await page.click('.login-card button:has-text("démonstration")');
+  await page.waitForSelector('.feed-item');
+  assert.equal(await page.textContent('.topbar h1'), 'Nouveautés');
+});
+
+// ---------------------------------------------------------------------------
+
+function serveWeb() {
+  const server = http.createServer((req, res) => {
+    const file = path.join(WEB, path.normalize(decodeURIComponent(req.url.split(/[?#]/)[0])).replace(/\/$/, '/index.html'));
+    if (!file.startsWith(WEB) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream' });
+    return res.end(fs.readFileSync(file));
+  });
+  return new Promise((r) => { server.listen(0, '127.0.0.1', () => r(server)); });
+}
+
+/** Un test : son propre faux Moodle et son propre navigateur vierge. */
+async function run(browser, base, { options, fn }) {
+  const server = await mock.start(0, createCampus());
+  server.slow = options.slow || 0;
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const link = `${base}#pair=${Buffer.from(JSON.stringify({ s: origin, n: 'Campus', t: server.TOKEN })).toString('base64url')}`;
+  const context = await browser.newContext({ locale: 'fr-FR', timezoneId: 'Asia/Jerusalem', ...DESKTOP, ...options.context });
+  const errors = [];
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ corrupt }) => {
+      window.openedUrls = [];
+      window.open = (url) => { window.openedUrls.push(url); return null; };
+      if (!corrupt) return;
+      // Donnée inattendue : un cours sans liste de notes
+      let bridge;
+      Object.defineProperty(window, 'moodle', {
+        get: () => bridge,
+        set: (v) => { bridge = v; const { on } = v; v.on = (ch, cb) => on(ch, ch === 'state' ? (s) => { if (s.data) delete s.data.courses[7].grades; cb(s); } : cb); },
+      });
+    }, { corrupt: options.corrupt });
+    await page.goto(link);
+    if (options.ready !== false) {
+      await page.waitForSelector('.feed-item');
+      await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
+      if (options.lang && options.lang !== 'fr') {
+        await page.evaluate((lang) => window.moodle.setSettings({ lang }), options.lang);
+        await page.reload();
+        await page.waitForSelector(`html[lang=${options.lang}] .feed-item`);
+      }
+    }
+    await fn({ page, server, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
+    if (!options.corrupt) assert.deepEqual(errors, [], 'erreurs dans la page');
+  } finally {
+    await context.close();
+    server.close();
+  }
+}
+
+(async () => {
+  const wanted = tests.filter((t) => t.name.startsWith(process.argv[2] || ''));
+  const web = await serveWeb();
+  const browser = await chromium.launch();
+  const base = `http://localhost:${web.address().port}/`;
+  let failed = 0;
+  let next = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (next < wanted.length) {
+      const t = wanted[next++];
+      try {
+        await run(browser, base, t);
+        console.log('✅', t.name);
+      } catch (e) {
+        failed++;
+        console.error('❌', t.name, '\n  ', String(e.stack || e).split('\n').slice(0, 12).join('\n   '));
+      }
+    }
+  }));
+  await browser.close();
+  web.close();
+  console.log(failed ? `${failed} échec(s) sur ${wanted.length}` : `${wanted.length} tests réussis`);
+  process.exitCode = failed ? 1 : 0;
+})();

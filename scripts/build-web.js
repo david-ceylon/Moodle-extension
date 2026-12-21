@@ -32,6 +32,7 @@ copy('node_modules/htm/preact/standalone.module.js', 'vendor/htm-preact.js');
 copy('src/renderer/styles.css', 'styles.css');
 write('web-bridge.js', fs.readFileSync(path.join(root, 'src/renderer/web-bridge.js'), 'utf8').replace('__VERSION__', version));
 copy('src/renderer/i18n.js', 'i18n.js');
+copy('src/renderer/format.js', 'format.js');
 copy('src/renderer/web-core.js', 'shared/web-core.js');
 write('app.js', fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8').replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js'));
 for (const f of fs.readdirSync(path.join(root, 'src/web'))) {
