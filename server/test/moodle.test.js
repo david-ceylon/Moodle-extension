@@ -123,6 +123,12 @@ test('texts and links written by the teachers are available', async () => {
   assert.deepStrictEqual(a.announcements[3].links, [{ text: 'Plan du bâtiment', url: 'https://exemple.test/plan' }]);
   const found = await service.search('הקלטות בוטניקה');
   assert.ok(found.results.some((r) => r.kind === 'text' && r.course.id === 300));
+  // … including the introduction of a section, pictures, and why a section is locked
+  const intro = await service.search('סילבוס בוטניקה');
+  assert.ok(intro.results.some((r) => r.kind === 'text' && r.links.some((l) => l.url === 'https://exemple.test/syllabus')));
+  const sections = (await service.course(300)).sections;
+  assert.strictEqual(sections.at(-1).availability, 'Disponible à partir du 3 mars');
+  assert.deepStrictEqual(sections[1].activities[2].images, ['https://moodle.demo-universite.fr/pluginfile.php/9002/mod_page/intro/plan.png']);
   assert.ok(!JSON.stringify([c, a, found]).includes('SECRET'));
 });
 

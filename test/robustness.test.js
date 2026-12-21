@@ -351,6 +351,24 @@ test('textes placés entre les activités : conservés à leur place, avec leurs
   assert.ok(!newItems.some((i) => [1, 3, 4].includes(i.moduleId)));
 });
 
+test('rien ne se perd en silence : images des textes, raison d’une section verrouillée, longues consignes entières', async () => {
+  const m = fakeMoodle();
+  const picture = (name) => `<img alt="" src="https://m.test/webservice/pluginfile.php/3/x/intro/${name}?token=JETON">`;
+  const long = 'Lire attentivement les consignes. '.repeat(100).trim();
+  m.contents[1][0].summary = `<p>Plan du semestre</p>${picture('plan.png')}`;
+  m.contents[1][0].modules[0].description = `<p>${long}</p>${picture('schema%20A.png')}`;
+  m.contents[1].push({ id: 777, section: 9, name: 'Chapitre 9', summary: '', uservisible: false, availabilityinfo: '<p>Disponible <b>à partir du 3 mars</b></p>', modules: [] });
+  const { data, newItems } = await sync(m, {}, NOW);
+  const [first, ...others] = data.courses[0].sections;
+  const locked = others.pop();
+  assert.deepStrictEqual(first.images.map((f) => [f.name, f.url]), [['plan.png', 'https://m.test/webservice/pluginfile.php/3/x/intro/plan.png']]);
+  assert.strictEqual(first.modules[0].description, long);
+  assert.deepStrictEqual(first.modules[0].images.map((f) => f.name), ['schema A.png']);
+  assert.ok(!('images' in first.modules[1]) && !('availability' in first));
+  assert.deepStrictEqual([locked.name, locked.availability, locked.modules], ['Chapitre 9', 'Disponible à partir du 3 mars', []]);
+  assert.ok(!JSON.stringify([data, newItems]).includes('JETON'));
+});
+
 test('noms de cours : code retiré, sauf si deux cours portent le même nom', () => {
   const names = S.nameCourses([
     { fullname: '123456.7.8901 - Analyse', shortname: 'x'.repeat(40) },

@@ -65,7 +65,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         modules: [
           mod('resource', 'מצגת פתיחה', { contents: [file(1, recent(20))] }),
           mod('folder', 'חומרי קריאה', { contents: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => file(k, recent(k + 1))) }),
-          mod('page', 'הנחיות  כלליות', { description: '<p>קראו לפני השיעור הראשון. <a href="https://exemple.test/guide">המדריך המלא</a></p>' }),
+          mod('page', 'הנחיות  כלליות', { description: '<p>קראו לפני השיעור הראשון. <a href="https://exemple.test/guide">המדריך המלא</a></p><p><img src="https://moodle.demo-universite.fr/webservice/pluginfile.php/9002/mod_page/intro/plan.png" alt=""></p>' }),
         ],
       },
       {
@@ -76,6 +76,8 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         ],
       },
     ];
+    // Section verrouillée : Moodle n'en donne que le nom et la raison
+    if (i % 2 === 0) sections.push({ id: id(), section: 3, name: 'שבוע 2 — Les marées', summary: '', uservisible: false, availabilityinfo: '<p>Disponible à partir du <strong>3 mars</strong></p>', modules: [] });
     if (i === 1) {
       sections.push({
         id: id(), section: 3, name: 'ארכיון', summary: '',

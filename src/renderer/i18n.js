@@ -7,7 +7,9 @@ export const LANGS = [
   { code: 'he', label: 'עברית', locale: 'he-IL', dir: 'rtl' },
 ];
 
-const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const plural = (single) => (n, one, many) => `${n} ${single(n) ? one : many}`;
+const pl = plural((n) => n === 1);
+const plFr = plural((n) => n < 2); // « 0 fichier » en français, « 0 files » en anglais
 
 const fr = {
   // Généralités
@@ -100,13 +102,13 @@ const fr = {
   'feed.announcement': (author) => (author ? `Annonce de ${author}` : 'Annonce'),
   'feed.grade': 'Nouvelle note',
   'feed.notification': 'Notification',
-  'feed.moreFiles': (n) => `+ ${pl(n, 'autre fichier', 'autres fichiers')}`,
+  'feed.moreFiles': (n) => `+ ${plFr(n, 'autre fichier', 'autres fichiers')}`,
   'feed.see': 'Voir',
   'feed.readMore': 'Lire',
   'feed.markRead': 'Marquer comme lu',
   'feed.markUnread': 'Marquer comme non lu',
   'feed.hello.morning': 'Bonjour', 'feed.hello.evening': 'Bonsoir',
-  'feed.unreadSummary': (n) => `Vous avez ${pl(n, 'nouveauté non lue', 'nouveautés non lues')}.`,
+  'feed.unreadSummary': (n) => `Vous avez ${plFr(n, 'nouveauté non lue', 'nouveautés non lues')}.`,
   'feed.upToDate': 'Vous êtes à jour, rien de nouveau depuis votre dernière visite.',
   'stat.unread': 'Non lues', 'stat.week': 'À rendre sous 7 jours', 'stat.files': 'Fichiers ajoutés cette semaine', 'stat.courses': 'Cours suivis',
   'feed.upcoming': 'Prochaines échéances', 'feed.seeAll': 'Tout voir', 'feed.title': 'Fil des nouveautés',
@@ -123,18 +125,18 @@ const fr = {
   'courses.filter': 'Filtrer les cours…',
   'courses.newBadge': (n) => `${n} nouv.`,
   'courses.progress': 'Progression',
-  'courses.files': (n) => pl(n, 'fichier', 'fichiers'),
+  'courses.files': (n) => plFr(n, 'fichier', 'fichiers'),
   'courses.empty': 'Aucun cours', 'courses.emptyText': 'Moodle n’a renvoyé aucun cours pour votre compte.',
   'courses.none': 'Aucun cours trouvé', 'courses.noneText': 'Essayez un autre mot, ou le numéro du cours.',
   'course.notFound': 'Cours introuvable', 'course.notFoundText': 'Ce cours n’existe plus dans votre liste.',
-  'course.activities': (n) => pl(n, 'activité', 'activités'),
+  'course.activities': (n) => plFr(n, 'activité', 'activités'),
   'course.progress': (p) => `Progression ${p}`,
   'course.total': (g) => `Total ${g}`,
-  'course.news': (n) => pl(n, 'nouveauté', 'nouveautés'),
+  'course.news': (n) => plFr(n, 'nouveauté', 'nouveautés'),
   'course.tab.content': 'Contenu', 'course.tab.files': 'Fichiers', 'course.tab.announcements': 'Annonces', 'course.tab.grades': 'Notes',
   'course.expandAll': 'Tout déplier', 'course.collapseAll': 'Tout replier',
   'course.newInSection': (n) => (n === 1 ? '1 nouveau' : `${n} nouveaux`),
-  'course.items': (n) => pl(n, 'élément', 'éléments'),
+  'course.items': (n) => plFr(n, 'élément', 'éléments'),
   'course.filterFiles': 'Filtrer les fichiers…',
   'course.downloadAll': (n) => `Tout télécharger (${n})`,
   'course.empty': 'Cours vide', 'course.emptyText': 'Rien n’a encore été publié dans ce cours.',
@@ -152,7 +154,7 @@ const fr = {
   'grades.total': (g) => `Total : ${g}`,
 
   // Recherche
-  'search.courses': 'Cours', 'search.activities': 'Activités', 'search.files': 'Fichiers', 'search.announcements': 'Annonces',
+  'search.courses': 'Cours', 'search.activities': 'Activités', 'search.sections': 'Sections et consignes', 'search.files': 'Fichiers', 'search.announcements': 'Annonces',
   'search.placeholder': 'Cours, activités, fichiers, annonces…', 'search.esc': 'Échap', 'search.none': (q) => `Aucun résultat pour « ${q} »`,
 
   // Réglages
@@ -214,13 +216,13 @@ const fr = {
   'sync.failed': 'Synchronisation impossible',
   'sync.expiredText': 'Vous voyez les dernières données enregistrées. Reconnectez-vous pour recevoir les nouveautés.',
   'sync.signIn': 'Se reconnecter',
-  'toast.found': (n) => `${pl(n, 'nouveauté trouvée', 'nouveautés trouvées')} ✨`,
+  'toast.found': (n) => `${plFr(n, 'nouveauté trouvée', 'nouveautés trouvées')} ✨`,
   'toast.upToDate': 'Tout est à jour ✓',
   'toast.opening': (name) => `Ouverture de « ${name} »…`,
   'toast.saved': 'Enregistré ✓',
-  'toast.downloading': (n) => `Téléchargement de ${pl(n, 'fichier', 'fichiers')}…`,
+  'toast.downloading': (n) => `Téléchargement de ${plFr(n, 'fichier', 'fichiers')}…`,
   'toast.folderSaved': 'Dossier enregistré ✓',
-  'toast.partial': (ok, failed) => `${pl(ok, 'fichier enregistré', 'fichiers enregistrés')}, ${failed} en échec`,
+  'toast.partial': (ok, failed) => `${plFr(ok, 'fichier enregistré', 'fichiers enregistrés')}, ${failed} en échec`,
 
   // Erreurs (codes envoyés par l'ordinateur, le téléphone ou l'extension)
   'err.cancelled': 'Connexion annulée.',
@@ -326,11 +328,11 @@ const en = {
   'module.restricted': 'Restricted', 'module.done': 'Done',
   'files.name': 'Name', 'files.course': 'Course', 'files.location': 'Location', 'files.size': 'Size', 'files.modified': 'Modified',
   'files.none': 'No files', 'files.noneText': 'No file matches.',
-  'files.search': 'Search a file…', 'files.allCourses': 'All courses', 'files.allTypes': 'All types',
+  'files.search': 'Search files…', 'files.allCourses': 'All courses', 'files.allTypes': 'All types',
   'files.type.office': 'Word / Excel / PowerPoint', 'files.type.media': 'Images & videos', 'files.type.archive': 'Archives (zip…)', 'files.type.code': 'Code & text',
   'grades.none': 'No grades yet', 'grades.noneText': 'Grades published in this course will show up here.', 'grades.graded': (rel) => `Graded ${rel}`,
   'grades.empty': 'No grades', 'grades.emptyText': 'No grades have been published yet (or your Moodle doesn’t expose them).', 'grades.total': (g) => `Total: ${g}`,
-  'search.courses': 'Courses', 'search.activities': 'Activities', 'search.files': 'Files', 'search.announcements': 'Announcements',
+  'search.courses': 'Courses', 'search.activities': 'Activities', 'search.sections': 'Sections and instructions', 'search.files': 'Files', 'search.announcements': 'Announcements',
   'search.placeholder': 'Courses, activities, files, announcements…', 'search.esc': 'Esc', 'search.none': (q) => `No results for “${q}”`,
   'set.title': 'Settings', 'set.phone': '📱 Moodle+ on your phone',
   'set.phoneText': 'Shows a QR code: scan it with your phone to get your courses there, without redoing the 2FA.',
@@ -454,7 +456,7 @@ const he = {
   'feed.emptyAll': 'קבצים, תיקיות, הודעות וציונים חדשים שיתפרסמו ב-Moodle יופיעו כאן.',
   'dl.overdue': 'באיחור', 'dl.today': 'היום', 'dl.tomorrow': 'מחר', 'dl.week': 'בשבוע הקרוב', 'dl.later': 'בהמשך',
   'dl.none': 'אין מועדי הגשה', 'dl.noneText': 'אין מטלות או בחנים בקרוב. תיהנו!',
-  'courses.filter': 'סינון קורסים…', 'courses.newBadge': (n) => `${n} חדשים`, 'courses.progress': 'התקדמות',
+  'courses.filter': 'סינון קורסים…', 'courses.newBadge': (n) => (n === 1 ? 'חדש' : `${n} חדשים`), 'courses.progress': 'התקדמות',
   'courses.files': (n) => (n === 1 ? 'קובץ אחד' : `${n} קבצים`),
   'courses.empty': 'אין קורסים', 'courses.emptyText': 'לא נמצאו קורסים בחשבון ה-Moodle שלך.', 'courses.none': 'לא נמצא קורס', 'courses.noneText': 'נסו מילה אחרת, או את מספר הקורס.',
   'course.notFound': 'הקורס לא נמצא', 'course.notFoundText': 'הקורס הזה כבר לא ברשימה שלך.',
@@ -473,7 +475,7 @@ const he = {
   'files.type.office': 'Word / Excel / PowerPoint', 'files.type.media': 'תמונות וסרטונים', 'files.type.archive': 'ארכיונים (zip…)', 'files.type.code': 'קוד וטקסט',
   'grades.none': 'עדיין אין ציונים', 'grades.noneText': 'ציונים שיפורסמו בקורס הזה יופיעו כאן.', 'grades.graded': (rel) => `נבדק ${rel}`,
   'grades.empty': 'אין ציונים', 'grades.emptyText': 'עדיין לא פורסמו ציונים (או שה-Moodle שלך לא מאפשר לגשת אליהם).', 'grades.total': (g) => `סה״כ: ${g}`,
-  'search.courses': 'קורסים', 'search.activities': 'פעילויות', 'search.files': 'קבצים', 'search.announcements': 'הודעות',
+  'search.courses': 'קורסים', 'search.activities': 'פעילויות', 'search.sections': 'נושאים והנחיות', 'search.files': 'קבצים', 'search.announcements': 'הודעות',
   'search.placeholder': 'קורסים, פעילויות, קבצים, הודעות…', 'search.esc': 'Esc', 'search.none': (q) => `אין תוצאות עבור „${q}”`,
   'set.title': 'הגדרות', 'set.phone': '📱 ⁦Moodle+⁩ בטלפון',
   'set.phoneText': 'מציג קוד QR: סרקו אותו בטלפון כדי לקבל שם את הקורסים, בלי לעבור שוב אימות דו-שלבי.',
@@ -530,7 +532,7 @@ const he = {
   'err.background': 'משימת הרקע לא מגיבה. סגרו את האפליקציה לגמרי ופתחו אותה שוב.',
 };
 
-const DICTS = { fr, en, he };
+export const DICTS = { fr, en, he };
 let current = 'fr';
 
 export function setLang(code) {

@@ -1,6 +1,8 @@
 // Service worker : garde l'interface en cache pour qu'elle s'ouvre même hors connexion ou avec un réseau très lent.
 // Les appels à Moodle (autre domaine) ne sont jamais interceptés.
-const CACHE = 'moodleplus-__BUILD__';
+// D'autres sites peuvent partager la même adresse (GitHub Pages : <compte>.github.io/<projet>/) : on ne touche qu'à ce qui est à nous.
+const PREFIX = 'moodleplus-';
+const CACHE = PREFIX + '__BUILD__';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'web-bridge.js', 'vendor/htm-preact.js', 'shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'i18n.js', 'format.js', 'manifest.webmanifest', 'icon-192.png'];
 const SLOW = 4000; // ms avant d'afficher la copie enregistrée si le réseau ne répond pas
 
@@ -9,7 +11,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 /** Réseau d'abord (pour avoir la dernière version) ; copie enregistrée si on est hors ligne, si le site est en panne ou trop lent. */
@@ -38,8 +40,9 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const route = e.notification.data && e.notification.data.route;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    if (!list[0]) return self.clients.openWindow('./');
-    if (route) list[0].postMessage({ type: 'navigate', route });
-    return list[0].focus();
+    const page = list.find((c) => c.url.startsWith(self.registration.scope));
+    if (!page) return self.clients.openWindow('./');
+    if (route) page.postMessage({ type: 'navigate', route });
+    return page.focus();
   }));
 });

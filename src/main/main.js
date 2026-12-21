@@ -414,7 +414,8 @@ function registerIpc() {
     // Connexion automatique (comme l'appli officielle), limitée par Moodle à 1 fois / 6 min.
     if (privateToken && client && Date.now() - lastAutologin > 6 * 60 * 1000) {
       try {
-        const r = await client.call('tool_mobile_get_autologin_key', { privatetoken: privateToken });
+        // Moodle lent : on n'attend pas plus de 8 s, la page s'ouvrira sans connexion automatique
+        const r = await Promise.race([client.call('tool_mobile_get_autologin_key', { privatetoken: privateToken }), new Promise((done) => { setTimeout(done, 8000, null); })]);
         const info = store.get('data')?.site?.user;
         if (r?.key && info?.id) {
           const u = new URL(r.autologinurl);

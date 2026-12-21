@@ -201,7 +201,8 @@ export function linkify(text, links = []) {
   // Adresses écrites en toutes lettres
   for (const m of source.matchAll(/https?:\/\/[^\s<>"«»“”]+/gi)) {
     let url = m[0].replace(/[.,;:!?'’…]+$/, '');
-    while (/[)\]]$/.test(url) && !/[([]/.test(url)) url = url.slice(0, -1);
+    // « (voir https://…) » : la parenthèse fermante n'appartient à l'adresse que si elle y est aussi ouverte
+    while (/[)\]]$/.test(url) && url.match(/[)\]]/g).length > (url.match(/[([]/g) || []).length) url = url.slice(0, -1);
     if (free(m.index, m.index + url.length)) spots.push({ start: m.index, end: m.index + url.length, url });
   }
   spots.sort((a, b) => a.start - b.start);

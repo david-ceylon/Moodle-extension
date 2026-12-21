@@ -171,6 +171,11 @@ class MoodleService {
     };
   }
 
+  /** Pictures the teacher put in a text. */
+  images(list) {
+    return list && list.length ? list.map((f) => this.publicUrl(f.url)) : undefined;
+  }
+
   /** Files of an activity: `max` of them, the others are only counted. */
   files(list, { max = Infinity, urls = true } = {}) {
     if (!list || !list.length) return undefined;
@@ -179,7 +184,7 @@ class MoodleService {
     return out;
   }
 
-  module(m, { withFiles = true, files = {}, text = 1000 } = {}) {
+  module(m, { withFiles = true, files = {}, text = 5000 } = {}) {
     return {
       id: m.id,
       name: m.name,
@@ -187,6 +192,7 @@ class MoodleService {
       url: this.publicUrl(m.url),
       description: m.description ? cut(m.description, text) : undefined,
       links: this.links(m.links),
+      images: this.images(m.images),
       restricted: m.visible ? undefined : true,
       availability: m.availability || undefined,
       completed: m.completion === 1 || m.completion === 2 ? true : undefined,
@@ -416,7 +422,7 @@ class MoodleService {
     const data = await this.getData();
     const c = this.findCourse(data, ref);
     if (!c) throw new UserError('Give a course id or name.');
-    let sections = c.sections.filter((s) => s.modules.length || s.summary || s.links || s.labels);
+    let sections = c.sections.filter((s) => s.modules.length || s.summary || s.links || s.images || s.labels || s.availability);
     if (normalize(section)) {
       const q = normalize(section);
       const exact = sections.filter((s) => normalize(s.name) === q);
@@ -439,9 +445,11 @@ class MoodleService {
     };
     const describe = (options) => sections.map((s) => ({
       name: s.name,
-      summary: s.summary || undefined,
+      summary: cut(s.summary, options.text || 5000) || undefined,
       links: this.links(s.links),
-      texts: s.labels ? s.labels.map((l) => ({ text: cut(l.text, options.text || 1000) || undefined, links: this.links(l.links), images: l.images ? l.images.map((f) => this.publicUrl(f.url)) : undefined })) : undefined,
+      images: this.images(s.images),
+      availability: s.availability || undefined,
+      texts: s.labels ? s.labels.map((l) => ({ text: cut(l.text, options.text || 5000) || undefined, links: this.links(l.links), images: this.images(l.images) })) : undefined,
       activities: s.modules.map((m) => this.module(m, options)),
     }));
     const hint = 'Use `section` to see one section in full, or moodle_search to find a file.';
@@ -522,7 +530,7 @@ class MoodleService {
       const ref = this.courseRef(c);
       check(names, '', () => ({ kind: 'course', course: ref }));
       for (const s of c.sections) {
-        for (const l of s.labels || []) check(`${l.text} ${(l.links || []).map((x) => x.text).join(' ')}`, `${s.name} ${names}`, () => ({ kind: 'text', course: ref, section: s.name, text: cut(l.text, 400), links: this.links(l.links) }));
+        for (const l of [{ text: s.summary, links: s.links }, ...(s.labels || [])]) check(`${l.text} ${(l.links || []).map((x) => x.text).join(' ')}`, `${s.name} ${names}`, () => ({ kind: 'text', course: ref, section: s.name, text: cut(l.text, 400) || undefined, links: this.links(l.links) }));
         for (const m of s.modules) {
           check(`${m.name} ${m.description}`, `${s.name} ${names}`, () => ({ kind: 'activity', course: ref, section: s.name, activity: this.module(m, { withFiles: false, text: 300 }) }));
           for (const f of m.files) {

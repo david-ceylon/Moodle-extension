@@ -14,6 +14,7 @@ const ClientLib = typeof module !== 'undefined' && module.exports ? require('./m
 
 const DAY = 86400;
 const FIRST_SYNC_WINDOW = 14 * DAY; // à la 1re synchro, on considère « nouveau » ce qui date de moins de 14 jours
+const TEXT_MAX = 5000; // description d'une activité, texte d'une section
 const FEED_MAX = 500;
 const PARALLEL = 6; // requêtes simultanées vers Moodle
 const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisation (Moodle est en panne)
@@ -175,6 +176,13 @@ function normalizeFile(f) {
   };
 }
 
+/** Ce qu'un texte simple perdrait : les liens et les images d'un texte de l'enseignant ({} s'il n'y en a pas). */
+function extras(html) {
+  const links = extractLinks(html, 10);
+  const images = extractImages(html, 5);
+  return { ...(links.length ? { links } : {}), ...(images.length ? { images } : {}) };
+}
+
 function normalizeModule(m) {
   const files = (m.contents || [])
     .filter((f) => f.type === 'file' || f.type === 'url')
@@ -189,7 +197,7 @@ function normalizeModule(m) {
     name,
     modname: m.modname,
     url: m.url || null,
-    description: cut(stripHtml(m.description), 1000),
+    description: cut(stripHtml(m.description), TEXT_MAX),
     visible: m.uservisible !== false,
     availability: m.availabilityinfo ? oneLine(m.availabilityinfo) : null,
     completion: m.completiondata ? m.completiondata.state : null,
@@ -198,9 +206,7 @@ function normalizeModule(m) {
     files,
     lastModified: (m.contentsinfo && m.contentsinfo.lastmodified) || latest(files.map((f) => f.time)),
   };
-  const links = extractLinks(m.description, 10);
-  if (links.length) out.links = links;
-  return out;
+  return Object.assign(out, extras(m.description));
 }
 
 /** Moodle 4.5+ : une « sous-section » est renvoyée à part, à la fin → on la remet juste après sa section mère. */
@@ -235,11 +241,9 @@ function normalizeLabels(modules) {
   for (const m of modules) {
     if (!IGNORED_MODULES.has(m.modname)) after = m.id;
     if (m.modname !== 'label' || m.uservisible === false) continue;
-    const text = cut(stripHtml(m.description), 2000);
-    const links = extractLinks(m.description, 10);
-    const images = extractImages(m.description, 5);
-    if (!text && !links.length && !images.length) continue;
-    out.push({ id: m.id, after, text, ...(links.length ? { links } : {}), ...(images.length ? { images } : {}) });
+    const text = cut(stripHtml(m.description), TEXT_MAX);
+    const more = extras(m.description);
+    if (text || more.links || more.images) out.push({ id: m.id, after, text, ...more });
   }
   return out;
 }
@@ -249,11 +253,13 @@ function normalizeSections(contents) {
     const out = {
       id: s.id,
       name: oneLine(s.name) || `Section ${s.section}`,
-      summary: cut(stripHtml(s.summary), 1500),
+      summary: cut(stripHtml(s.summary), TEXT_MAX),
       modules: (s.modules || []).filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m)),
+      ...extras(s.summary),
     };
-    const links = extractLinks(s.summary, 10);
-    if (links.length) out.links = links;
+    // Section verrouillée : Moodle ne donne que la raison (« Disponible à partir du 12 janvier »)
+    const availability = oneLine(s.availabilityinfo);
+    if (availability) out.availability = availability;
     const labels = normalizeLabels(s.modules || []);
     if (labels.length) out.labels = labels;
     return out;

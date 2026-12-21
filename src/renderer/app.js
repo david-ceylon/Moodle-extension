@@ -417,7 +417,7 @@ function PairingModal({ onClose, ctx }) {
             <${Steps} keys=${['pair.step1', 'pair.step2', 'pair.step3']} />
           </div>
           <button class="btn sm" style=${{ marginTop: '14px' }} onClick=${() => ctx.copy(pair.link, 'pair.copied')}><${Icon} name="link" cls="sm" /> ${t('pair.copy')}</button>
-          <p class="small" style=${{ color: 'var(--warn)', marginBottom: 0 }}><${Icon} name="lock" cls="sm" /> ${t('pair.warning')}</p>`}
+          <p class="small warn-text" style=${{ marginBottom: 0 }}><${Icon} name="lock" cls="sm" /> ${t('pair.warning')}</p>`}
         ${!pair && !error && html`<div class="empty"><${Icon} name="refresh" cls="spin" /></div>`}
       </div>
     <//>`;
@@ -835,7 +835,8 @@ function ModuleRow({ m, ctx, counts }) {
           ]} />
         </div>
         ${(m.description || m.links) && html`<${RichText} text=${m.description} links=${m.links} ctx=${ctx} cls="align muted small" />`}
-        ${m.availability && html`<div class="small align" dir="auto" style=${{ color: 'var(--warn)', marginTop: '4px' }}>${m.availability}</div>`}
+        ${m.images && html`<${FileList} files=${m.images} ctx=${ctx} />`}
+        ${m.availability && html`<div class="small align warn-text" dir="auto">${m.availability}</div>`}
         ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} isNew=${(f) => counts.newFiles.has(`${m.id}:${f.path}`)} onUse=${used} />`}
       </div>
       <div class="row">
@@ -848,12 +849,15 @@ function ModuleRow({ m, ctx, counts }) {
 
 /** Texte (consignes, lien de visioconférence…) placé par l'enseignant entre deux activités. */
 const SectionText = ({ l, ctx }) => html`
-  <div class="module module-text">
+  <div class="module module-text" id=${'mod-' + l.id}>
     <div class="grow">
       ${(l.text || l.links) && html`<${RichText} text=${l.text} links=${l.links} ctx=${ctx} cls="align small" />`}
       ${l.images && html`<${FileList} files=${l.images} ctx=${ctx} />`}
     </div>
   </div>`;
+
+/** Une section sans rien à montrer n'est pas affichée. */
+const hasContent = (s) => !!(s.modules.length || s.summary || s.links || s.images || s.labels || s.availability);
 
 /** Tous les fichiers des cours : [{ f, m, s, course, text }] */
 function collectFiles(courses) {
@@ -938,16 +942,17 @@ function CourseView({ course, ctx, state, route, counts }) {
   const [q, setQ] = useKept(key + ':q', '');
   const tab = route.tab || 'content';
 
-  // Nouveauté touchée dans le fil : on déplie sa section, on y va et on la montre
+  // Nouveauté touchée dans le fil, ou résultat de recherche : on déplie sa section, on y va et on la montre
   useEffect(() => {
-    if (!route.highlight) return undefined;
-    const section = course.sections.find((s) => s.modules.some((m) => m.id === route.highlight));
+    const target = route.highlight; // numéro d'une activité ou d'un texte, « s12 » pour une section
+    if (!target) return undefined;
+    const section = course.sections.find((s) => target === 's' + s.id || [...s.modules, ...(s.labels || [])].some((x) => x.id === target));
     if (!section) { ctx.toast(t('course.gone')); return undefined; }
     if (collapsed.has(section.id)) setCollapsed(new Set([...collapsed].filter((id) => id !== section.id)));
     const timer = setTimeout(() => {
-      const el = document.getElementById('mod-' + route.highlight);
+      const el = document.getElementById('mod-' + target);
       if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > window.innerHeight / 2 ? 'start' : 'center' });
       el.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent)' }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 2200 });
     }, 80);
     return () => clearTimeout(timer);
@@ -957,7 +962,7 @@ function CourseView({ course, ctx, state, route, counts }) {
   const code = courseCode(course);
   const files = useMemo(() => collectFiles([course]), [course]);
   const rows = useMemo(() => searchFiles(files, q), [files, q]);
-  const sections = course.sections.filter((s) => s.modules.length || s.summary || s.links || s.labels);
+  const sections = course.sections.filter(hasContent);
   const texts = (s, after) => (s.labels || []).filter((l) => l.after === after).map((l) => html`<${SectionText} key=${'l' + l.id} l=${l} ctx=${ctx} />`);
   const deadlines = (state.data.deadlines || []).filter((d) => d.courseId === course.id && d.time > nowS() - 2 * DAY).sort((a, b) => a.time - b.time);
   const toggle = (id) => { const next = new Set(collapsed); if (!next.delete(id)) next.add(id); setCollapsed(next); };
@@ -1002,14 +1007,19 @@ function CourseView({ course, ctx, state, route, counts }) {
           const open = !collapsed.has(s.id);
           const fresh = s.modules.filter((m) => counts.newModules.has(m.id)).length;
           return html`
-            <div class="card section-card" key=${s.id}>
+            <div class="card section-card" key=${s.id} id=${'mod-s' + s.id}>
               <div class="section-head" aria-expanded=${open} ...${press(() => toggle(s.id))}>
                 <${Icon} name="chevron" cls=${'sm chev' + (open ? ' open' : '')} />
                 <h3 class="grow" dir="auto">${s.name}</h3>
                 ${fresh ? html`<span class="pill new">${t('course.newInSection', fresh)}</span>` : null}
                 <span class="faint small nowrap">${t('course.items', s.modules.length)}</span>
               </div>
-              ${open && (s.summary || s.links) && html`<div class="section-summary"><${RichText} text=${s.summary} links=${s.links} ctx=${ctx} cls="align muted small" /></div>`}
+              ${open && (s.summary || s.links || s.images || s.availability) && html`
+                <div class="section-summary">
+                  ${(s.summary || s.links) && html`<${RichText} text=${s.summary} links=${s.links} ctx=${ctx} cls="align muted small" />`}
+                  ${s.images && html`<${FileList} files=${s.images} ctx=${ctx} />`}
+                  ${s.availability && html`<div class="small align warn-text" dir="auto">${s.availability}</div>`}
+                </div>`}
               ${open && texts(s, null)}
               ${open && s.modules.map((m) => [html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} />`, texts(s, m.id)])}
             </div>`;
@@ -1107,7 +1117,9 @@ function GradesView({ ctx }) {
 // ===========================================================================
 // Recherche (Ctrl/Cmd + K)
 // ===========================================================================
-const SEARCH_GROUPS = [['courses', 12], ['activities', 25], ['files', 40], ['announcements', 15]]; // et nombre de résultats affichés
+const SEARCH_GROUPS = [['courses', 12], ['activities', 25], ['sections', 10], ['files', 40], ['announcements', 15]]; // et nombre de résultats affichés
+
+const linkTexts = (x) => (x.links || []).map((l) => l.text).join(' ');
 
 function buildIndex(ctx) {
   const out = [];
@@ -1116,12 +1128,20 @@ function buildIndex(ctx) {
     const tag = courseTag(c);
     const color = ctx.color(c.id);
     add('courses', { icon: 'book', color, label: courseName(c), sub: [courseCode(c)], run: (x) => x.go({ view: 'course', courseId: c.id }) }, `${c.fullname} ${c.shortname}`);
-    for (const s of c.sections) for (const m of s.modules) {
-      const info = modInfo(m.modname);
-      add('activities', { icon: info.icon, color: info.color, label: m.name, sub: [tag, s.name], run: (x) => x.go({ view: 'course', courseId: c.id, highlight: m.id }) }, `${m.name} ${c.fullname}`);
-      for (const f of m.files) {
-        if (isLink(f)) continue;
-        add('files', { file: f, label: f.name, sub: [tag, m.name, subfolder(f)], run: (x) => { x.markModuleRead(m.id); x.openFile(f); } }, `${f.name} ${m.name} ${c.fullname}`);
+    const show = (highlight) => (x) => x.go({ view: 'course', courseId: c.id, highlight });
+    for (const s of c.sections.filter(hasContent)) {
+      add('sections', { icon: 'layers', color, label: s.name, sub: [tag], run: show('s' + s.id) }, `${s.name} ${s.summary} ${linkTexts(s)} ${c.fullname}`);
+      for (const l of s.labels || []) {
+        const words = l.text || linkTexts(l);
+        if (words) add('sections', { icon: 'layers', color, label: words.replace(/\s+/g, ' ').slice(0, 160), sub: [tag, s.name], run: show(l.id) }, `${words} ${linkTexts(l)} ${c.fullname}`);
+      }
+      for (const m of s.modules) {
+        const info = modInfo(m.modname);
+        add('activities', { icon: info.icon, color: info.color, label: m.name, sub: [tag, s.name], run: show(m.id) }, `${m.name} ${m.description} ${linkTexts(m)} ${c.fullname}`);
+        for (const f of m.files) {
+          if (isLink(f)) continue;
+          add('files', { file: f, label: f.name, sub: [tag, m.name, subfolder(f)], run: (x) => { x.markModuleRead(m.id); x.openFile(f); } }, `${f.name} ${m.name} ${c.fullname}`);
+        }
       }
     }
     for (const a of c.announcements) add('announcements', { icon: 'megaphone', color, label: a.subject, sub: [tag, a.author], run: (x) => x.showAnnouncement(c.id, a.id) }, `${a.subject} ${a.author} ${a.message}`);
@@ -1223,7 +1243,7 @@ function SettingsModal({ state, ctx, onClose }) {
                 <${Switch} on=${s[key] !== false} onChange=${(v) => set({ [key]: v })} />
               </label>`)}
             ${permission === 'default' && html`<button class="btn primary sm" onClick=${ctx.allowNotifications}><${Icon} name="bell" cls="sm" /> ${t('set.notif.allow')}</button>`}
-            ${(permission === 'denied' || permission === 'unsupported') && html`<p class="small" style=${{ color: 'var(--warn)', margin: '8px 0 0' }}>${t(permission === 'denied' ? 'set.notif.blocked' : 'set.notif.unsupported')}</p>`}
+            ${(permission === 'denied' || permission === 'unsupported') && html`<p class="small warn-text" style=${{ margin: '8px 0 0' }}>${t(permission === 'denied' ? 'set.notif.blocked' : 'set.notif.unsupported')}</p>`}
             ${(IS_NATIVE || IS_EXT || permission === 'granted') && html`<button class="btn sm" style=${{ marginTop: '8px' }} onClick=${ctx.testNotification}><${Icon} name="bell" cls="sm" /> ${t('set.notif.test')}</button>`}
             ${IS_NATIVE && html`<p class="faint small" style=${{ margin: '8px 0 0' }}>${t('set.notif.battery')}</p>`}
           </div>`}
@@ -1238,7 +1258,7 @@ function SettingsModal({ state, ctx, onClose }) {
           <${Setting} wrap title=${t('set.webAppUrl')} text=${t('set.webAppUrlText')}><input class="input" dir="ltr" value=${s.webAppUrl} onChange=${(e) => set({ webAppUrl: e.target.value.trim() })} /><//>`}
         <${Setting} wrap title=${t('set.account')} text=${t('set.account.' + where)}>
           <button class="btn" onClick=${() => ctx.logout(false)}><${Icon} name="logout" cls="sm flip-rtl" /> ${t('set.logout')}</button>
-          ${IS_DESKTOP && html`<button class="btn" style=${{ color: 'var(--danger)' }} onClick=${() => ctx.logout(true)}>${t('set.forget')}</button>`}
+          ${IS_DESKTOP && html`<button class="btn" style=${{ color: 'var(--danger-text)' }} onClick=${() => ctx.logout(true)}>${t('set.forget')}</button>`}
         <//>
         <p class="faint small" style=${{ marginBottom: 0 }}>Moodle+ v${state.version}</p>
       </div>
@@ -1257,7 +1277,7 @@ function AnnouncementModal({ ctx, state, courseId, id, item, onClose }) {
         <div class="row"><${CoursePill} course=${course} ctx=${ctx} /><span class="grow"></span><${CloseButton} onClose=${onClose} /></div>
         <h2 dir="auto" style=${{ marginTop: '12px' }}>${a.subject}</h2>
         <div class="muted small"><${Meta} items=${[a.author, a.time && t('ann.date', fmtDate(a.time, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), fmtTime(a.time))]} /></div>
-        ${!full && html`<p class="small" style=${{ color: 'var(--warn)' }}>${t('ann.partial')}</p>`}
+        ${!full && html`<p class="small warn-text">${t('ann.partial')}</p>`}
         <${RichText} text=${a.message} links=${a.links} ctx=${ctx} cls="announcement-body" />
         ${full && !a.message && !a.attachments.length && !a.links?.length && html`<p class="muted">${t('ann.empty')}</p>`}
         ${a.attachments.length > 0 && html`<${FileList} files=${a.attachments} ctx=${ctx} max=${20} />`}

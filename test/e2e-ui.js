@@ -178,6 +178,8 @@ test('cours : textes et liens que l’enseignant place entre les activités', {}
   assert.deepEqual(await opened(), ['https://exemple.test/enregistrements', 'https://exemple.test/syllabus', 'https://zoom.exemple.test/j/123456']);
   await general.locator('.module-text .file').click();
   assert.match((await opened())[3], /\/webservice\/pluginfile\.php\/9001\/mod_label\/intro\/horaires\.png\?token=/);
+  assert.equal(await page.locator('.module:has-text("הנחיות כלליות") .file:has-text("plan.png")').count(), 1, 'image d’une description');
+  assert.match(await page.locator('.section-card').last().textContent(), /Les marées.*Disponible à partir du 3 mars/, 'section verrouillée');
 });
 
 test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {}, async ({ page }) => {
@@ -214,6 +216,42 @@ test('recherche : clavier hébreu, flèches, accents', {}, async ({ page, opened
   await page.keyboard.press('Enter');
   assert.match(decodeURIComponent((await opened())[0]), /Fiche de lecture 3\.docx/, label);
   assert.equal(await page.locator('.palette').count(), 0);
+});
+
+test('recherche : sections et textes de l’enseignant', {}, async ({ page }) => {
+  const visible = (sel) => page.waitForFunction((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && r.top >= 0 && r.top < innerHeight - 40; }, sel);
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('מוקלטים glaciologie');
+  await page.waitForSelector('.result-group:has-text("Sections et consignes")');
+  await page.locator('.result:has-text("השיעורים מוקלטים")').first().click();
+  await page.waitForSelector('.course-hero:has-text("Glaciologie")');
+  await visible('.module-text');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('marées glaciologie');
+  await page.locator('.result:has-text("Les marées")').first().click();
+  await visible('.section-card:last-of-type');
+  assert.equal(await page.locator('.toast').count(), 0);
+});
+
+test('hors connexion : l’appli s’ouvre, et les autres sites de la même adresse ne sont pas touchés', {}, async ({ page, context }) => {
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.ready).unregister();
+    await caches.open('autre-appli');
+    await caches.open('moodleplus-ancienne');
+  });
+  await page.reload();
+  const keys = await page.evaluate(async () => {
+    const { active } = await navigator.serviceWorker.ready;
+    if (active.state !== 'activated') await new Promise((r) => { active.onstatechange = () => { if (active.state === 'activated') r(); }; });
+    return caches.keys();
+  });
+  assert.ok(keys.includes('autre-appli'), 'cache d’un autre site effacé');
+  assert.deepEqual(keys.filter((k) => k === 'moodleplus-ancienne'), []);
+  await context.setOffline(true);
+  await page.reload();
+  assert.ok(await page.waitForSelector('.feed-item'));
+  await page.locator('.course-nav .nav-item').first().click();
+  await page.waitForSelector('.course-hero');
 });
 
 test('panne de Moodle : signalée, données gardées, « Réessayer »', {}, async ({ page, server }) => {
@@ -314,7 +352,7 @@ async function run(browser, base, { options, fn }) {
         await page.waitForSelector(`html[lang=${options.lang}] .feed-item`);
       }
     }
-    await fn({ page, server, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
+    await fn({ page, context, server, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
     if (!options.corrupt) assert.deepEqual(errors, [], 'erreurs dans la page');
   } finally {
     await context.close();
