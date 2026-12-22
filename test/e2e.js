@@ -28,6 +28,8 @@ const mock = require('./mock-moodle-server');
     console.log('📸', name);
   };
   try {
+    // No real PDF reader: it would stay open and keep the test from ending. What it is asked to open is noted instead
+    await app.evaluate(({ shell }) => { global.openedFiles = []; shell.openPath = async (file) => { global.openedFiles.push(file); return ''; }; });
     const win = await app.firstWindow();
     await win.setViewportSize({ width: 1360, height: 880 });
     await win.waitForSelector('.login-card');
@@ -84,10 +86,11 @@ const mock = require('./mock-moodle-server');
     await win.evaluate(async () => {
       const st = await window.moodle.getState();
       const f = st.data.courses[0].sections[1].modules[0].files[0];
-      try { await window.moodle.openFile({ url: f.url, name: f.name }); } catch (e) { /* no PDF reader in the container */ }
+      await window.moodle.openFile({ url: f.url, name: f.name });
     });
     const cached = fs.readdirSync(path.join(userData, 'fichiers')).flatMap((d) => fs.readdirSync(path.join(userData, 'fichiers', d)));
     assert.equal(cached.length, 1);
+    assert.deepEqual((await app.evaluate(() => global.openedFiles)).map((x) => path.basename(x)), cached);
     console.log('⬇️  file downloaded:', cached[0]);
     await win.click('.nav-item:has-text("Mes cours")');
     await win.click('button[title="Réglages"]');
