@@ -1,7 +1,7 @@
 {
   "name": "moodle-plus",
   "productName": "Moodle+",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Moodle+ : se connecte à Moodle (SSO + double authentification) et affiche toutes les nouveautés dans une interface moderne — extension Chrome, appli Android, web-app et application de bureau (Mac/Linux).",
   "main": "src/main/main.js",
   "scripts": {

@@ -711,3 +711,16 @@ test('démo : les contenus publiés restent nouveaux après un redémarrage', as
   const again = await once();
   assert.ok(again.newItems.some((i) => i.type === 'new_module' || i.type === 'new_files'));
 });
+
+test('cours non suivis : ni notification ni rappel, et le choix ne passe pas à un autre Moodle', () => {
+  const items = [{ courseId: 1, type: 'announcement', title: 'A' }, { courseId: 2, type: 'grade', title: 'B' }, { type: 'notification', title: 'Sans cours' }];
+  assert.deepStrictEqual(S.filterForNotification(items, { unfollowed: [2] }).map((i) => i.title), ['A', 'Sans cours']);
+  assert.deepStrictEqual(S.filterForNotification(items).map((i) => i.title), ['A', 'B', 'Sans cours'], 'tout est suivi par défaut');
+  const deadlines = [{ id: 7, courseId: 2, name: 'Devoir', time: NOW + 3600 }];
+  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [2] }), {}, NOW).reminders.length, 0);
+  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [3] }), {}, NOW).reminders.length, 1);
+  const saved = { theme: 'dark', unfollowed: [2], unfollowedSite: 'https://a.test' };
+  assert.deepStrictEqual(S.settingsForSite(saved, 'https://a.test'), saved);
+  assert.deepStrictEqual(S.settingsForSite(saved, 'https://b.test'), { theme: 'dark' });
+  assert.deepStrictEqual(S.settingsForSite(undefined, 'https://b.test'), {});
+});

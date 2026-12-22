@@ -512,6 +512,48 @@ test('un écran qui plante ne bloque pas le reste', { corrupt: true }, async ({ 
   await page.waitForSelector('.deadline-row');
 }, { quiet: true });
 
+test('téléphone : choisir les cours suivis', { context: PHONE }, async ({ page }) => {
+  const unread = () => page.evaluate(() => Number(document.querySelector('.stat-value').textContent));
+  const before = await unread();
+  // Le cours qui a le plus de nouveautés n'est plus suivi
+  const target = await page.evaluate(async () => {
+    const { feed } = await window.moodle.getState();
+    const n = {};
+    for (const i of feed) if (!i.read && i.courseId) n[i.courseId] = (n[i.courseId] || 0) + 1;
+    const [id, count] = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+    return { id: Number(id), count };
+  });
+  await page.locator('.bottom-nav button').nth(2).click();
+  await page.click('.toolbar button:has-text("Choisir les cours suivis")');
+  await page.waitForSelector('.modal .follow-list');
+  assert.match(await page.textContent('.modal'), /66 sur 66 suivis/);
+  assert.deepEqual(await outside(page), [], 'liste des cours');
+  const name = await page.evaluate((id) => window.moodle.getState().then((s) => s.data.courses.find((c) => c.id === id).fullname), target.id);
+  await page.fill('.modal input', name.slice(0, 12));
+  assert.equal(await page.locator('.modal .follow-list .notify-option').count(), 1, 'filtre');
+  await page.locator(`.modal .follow-list .notify-option:has([title="${name}"]) .switch`).click();
+  await page.waitForFunction(() => /65 sur 66 suivis/.test(document.querySelector('.modal').textContent));
+  await page.click('.modal button[title="Fermer"]');
+  assert.equal(await page.locator('.course-card.off').count(), 1);
+  assert.match(await page.locator('.course-card').last().textContent(), /Non suivi/, 'à la fin de la liste');
+  await page.locator('.bottom-nav button').nth(0).click();
+  assert.equal(await unread(), before - target.count, 'ses nouveautés ne comptent plus');
+  // Gardé après réouverture, et la tâche Android le reçoit avec les réglages
+  await page.reload();
+  await page.waitForSelector('.stat-value');
+  assert.equal(await unread(), before - target.count);
+  const s = await page.evaluate(() => window.moodle.getState().then((st) => st.settings));
+  assert.deepEqual(s.unfollowed, [target.id]);
+  // Depuis la page du cours : « Suivre »
+  await page.locator('.bottom-nav button').nth(2).click();
+  await page.locator('.course-card.off').click();
+  assert.deepEqual(await outside(page), [], 'page du cours');
+  await page.click('.follow-btn:has-text("Suivre")');
+  await page.waitForSelector('.follow-btn.on:has-text("Suivi")');
+  await page.locator('.bottom-nav button').nth(0).click();
+  assert.equal(await unread(), before);
+});
+
 test('déconnexion : confirmée, et rien ne reste', {}, async ({ page }) => {
   await page.click('.nav-item:has-text("Échéances")');
   await page.locator('.course-nav .nav-item').first().click();

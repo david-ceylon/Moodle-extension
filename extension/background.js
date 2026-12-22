@@ -38,8 +38,8 @@ function notify(list) {
   }).catch((e) => console.warn('Notification :', e && e.message))));
 }
 
-function setBadge(feed) {
-  const n = (feed || []).filter((i) => !i.read).length;
+async function setBadge(feed) {
+  const n = S.followed(feed, await settings()).filter((i) => !i.read).length;
   chrome.action.setBadgeBackgroundColor({ color: '#5b5bf0' });
   chrome.action.setBadgeText({ text: n ? (n > 99 ? '99+' : String(n)) : '' });
 }
@@ -48,7 +48,7 @@ function setBadge(feed) {
 async function schedule() {
   await chrome.alarms.clear(ALARM);
   const acc = await db.get('account');
-  setBadge(acc ? await db.get('feed') : []);
+  await setBadge(acc ? await db.get('feed') : []);
   if (!acc || acc.demo) return;
   const s = await settings();
   // Même avec la synchro désactivée, on garde une vérification toutes les 30 min pour les rappels d'échéance
@@ -59,7 +59,7 @@ async function reminders(data, s) {
   if (!s.notifications || !s.notifyReminders || !data) return 0;
   let due = [];
   await db.update(['sentReminders'], (cur) => {
-    const r = S.dueReminders(data.deadlines, cur.sentReminders || {}, Math.floor(Date.now() / 1000), data, lang(s));
+    const r = S.dueReminders(S.followed(data.deadlines, s), cur.sentReminders || {}, Math.floor(Date.now() / 1000), data, lang(s));
     due = r.reminders;
     return { sentReminders: r.sent };
   });
@@ -91,7 +91,7 @@ async function checkNow(minAge) {
         newItems = items.length;
         await notify(S.buildNotifications(items, data, 4, lang(s)).map((n, i) => ({ key: `new:${Date.now()}:${i}`, ...n })));
       }
-      setBadge(r.feed);
+      await setBadge(r.feed);
       chrome.runtime.sendMessage({ type: 'synced' }).catch(() => {}); // onglet ouvert → il se rafraîchit
     } catch (e) {
       if (isAuthError(e)) await warnExpired(s);

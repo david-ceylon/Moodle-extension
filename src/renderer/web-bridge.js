@@ -255,7 +255,7 @@
     if (!s.notifications || !s.notifyReminders || !canNotify()) return;
     let due = [];
     await db.update(['sentReminders'], (cur) => {
-      const r = Sync.dueReminders(data.deadlines, cur.sentReminders || {}, now, data, currentLang);
+      const r = Sync.dueReminders(Sync.followed(data.deadlines, s), cur.sentReminders || {}, now, data, currentLang);
       due = r.reminders;
       return { sentReminders: r.sent };
     });
@@ -284,7 +284,7 @@
       if (!keep && fromLink && !confirm(say('replace')(user.fullname, Sync.oneLine(info.fullname)))) return false;
     }
     if (keep) await db.set('account', acc);
-    else await db.reset(['settings'], { account: acc });
+    else await db.reset([], { account: acc, settings: Sync.settingsForSite(await db.get('settings'), acc.siteUrl) });
     account = acc;
     client = next;
     syncError = null;
@@ -374,9 +374,9 @@
   // ---------- Extension Chrome ----------
   const toBackground = (msg) => { try { return chrome.runtime.sendMessage(msg).catch(() => null); } catch { return Promise.resolve(null); } };
 
-  function updateBadge(feed) {
+  async function updateBadge(feed) {
     if (!IS_EXT) return;
-    const n = (feed || []).filter((i) => !i.read).length;
+    const n = Sync.followed(feed, await settings()).filter((i) => !i.read).length;
     try {
       chrome.action.setBadgeBackgroundColor({ color: '#5b5bf0' });
       chrome.action.setBadgeText({ text: n ? (n > 99 ? '99+' : String(n)) : '' });
@@ -744,6 +744,7 @@
         await scheduleAutoSync();
         if (IS_EXT) toBackground({ type: 'schedule' });
       }
+      if ('unfollowed' in patch) updateBadge(await db.get('feed'));
       if (IS_NATIVE) {
         if (patch.notifications) await askNotificationPermission();
         await runner('settings', { settings: { ...s, lang: currentLang } });
