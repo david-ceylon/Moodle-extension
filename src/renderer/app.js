@@ -458,7 +458,7 @@ function Sidebar({ ctx, route, state, counts }) {
       <div class="nav-title">${t('nav.courseList')}</div>
       <div class="course-nav">
         ${ctx.courses.map((c) => html`
-          <button key=${c.id} class=${'nav-item' + (route.view === 'course' && route.courseId === c.id ? ' active' : '')} onClick=${() => ctx.go({ view: 'course', courseId: c.id })} title=${c.fullname}>
+          <button key=${c.id} class=${'nav-item' + (route.view === 'course' && route.courseId === c.id ? ' active' : '') + (ctx.follows(c.id) ? '' : ' off')} onClick=${() => ctx.go({ view: 'course', courseId: c.id })} title=${c.fullname}>
             <span class="dot" style=${{ background: ctx.color(c.id) }}></span>
             <span class="ellipsis grow" dir="auto">${courseName(c)}</span>
             ${counts.byCourse[c.id] ? html`<span class="badge soft">${badgeText(counts.byCourse[c.id])}</span>` : null}
@@ -686,7 +686,7 @@ function FeedView({ ctx, state, counts }) {
         <${Stat} icon="sparkles" tone="accent" value=${counts.unread} label=${t('stat.unread')} onClick=${() => showAndScroll('all', true)} />
         <${Stat} icon="clock" tone="danger" value=${counts.week} label=${t('stat.week')} onClick=${() => ctx.go({ view: 'deadlines' })} />
         <${Stat} icon="folder" tone="warn" value=${filesThisWeek} label=${t('stat.files')} onClick=${() => showAndScroll('files', false)} />
-        <${Stat} icon="book" tone="ok" value=${data.courses.length} label=${t('stat.courses')} onClick=${() => ctx.go({ view: 'courses' })} />
+        <${Stat} icon="book" tone="ok" value=${ctx.courses.filter((c) => ctx.follows(c.id)).length} label=${t('stat.courses')} onClick=${() => ctx.go({ view: 'courses' })} />
       </div>
 
       ${upcoming.length > 0 && html`
@@ -765,7 +765,10 @@ function CoursesView({ ctx, state, counts }) {
   const courses = ctx.courses.filter((c) => { const name = normalize(`${c.fullname} ${c.shortname}`); return words.every((w) => name.includes(w)); });
   return html`
     <div class="content-inner">
-      <div class="toolbar filters"><input class="input" type="search" placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
+      <div class="toolbar filters">
+        <input class="input" type="search" placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} />
+        <button class="btn" onClick=${ctx.openFollow}><${Icon} name="bell" cls="sm" /> ${t('follow.choose')}</button>
+      </div>
       ${!courses.length && html`<${Empty} icon="book" title=${t(state.data.courses.length ? 'courses.none' : 'courses.empty')} text=${t(state.data.courses.length ? 'courses.noneText' : 'courses.emptyText')} />`}
       <div class="course-grid">${courses.map((c) => html`<${CourseCard} key=${c.id} c=${c} ctx=${ctx} state=${state} news=${counts.byCourse[c.id]} />`)}</div>
     </div>`;
@@ -778,13 +781,14 @@ function CourseCard({ c, ctx, state, news }) {
   const next = (state.data.deadlines || []).filter((d) => d.courseId === c.id && d.time > now).sort((a, b) => a.time - b.time)[0];
   const cd = next && countdown(next.time, now);
   return html`
-    <div class="card course-card" title=${c.fullname} ...${press(() => ctx.go({ view: 'course', courseId: c.id }))}>
+    <div class=${'card course-card' + (ctx.follows(c.id) ? '' : ' off')} title=${c.fullname} ...${press(() => ctx.go({ view: 'course', courseId: c.id }))}>
       <div class="course-cover" style=${{ background: cover(color) }}>
         <div class="cover-pattern"></div>
         <div class="row" style=${{ position: 'relative' }}>
           ${code && html`<span class="course-code">${code}</span>`}
           <span class="grow"></span>
           ${c.favourite && html`<${Icon} name="star" cls="sm" />`}
+          ${!ctx.follows(c.id) && html`<span class="badge" style=${{ background: 'rgba(255,255,255,.9)', color: '#1a1040' }}>${t('follow.off')}</span>`}
           ${news ? html`<span class="badge" style=${{ background: 'white', color }}>${t('courses.newBadge', news)}</span>` : null}
         </div>
       </div>
@@ -991,6 +995,7 @@ function CourseView({ course, ctx, state, route, counts }) {
         <div class="row" style=${{ position: 'relative' }}>
           ${code && html`<span class="course-code">${code}</span>`}
           <span class="grow"></span>
+          <button class=${'btn sm on-cover follow-btn' + (ctx.follows(course.id) ? ' on' : '')} aria-pressed=${ctx.follows(course.id)} title=${t('follow.text')} onClick=${() => ctx.setFollow(course.id, !ctx.follows(course.id))}><${Icon} name=${ctx.follows(course.id) ? 'check' : 'bell'} cls="sm" /> ${t(ctx.follows(course.id) ? 'follow.on' : 'follow.follow')}</button>
           <button class="btn sm on-cover" onClick=${() => ctx.openInMoodle(`${state.data.site.url}/course/view.php?id=${course.id}`)}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>
         </div>
         <h2 dir="auto">${courseName(course)}</h2>
@@ -1270,6 +1275,8 @@ function SettingsModal({ state, ctx, onClose }) {
             ${(IS_NATIVE || IS_EXT || permission === 'granted') && html`<button class="btn sm" style=${{ marginTop: '8px' }} onClick=${ctx.testNotification}><${Icon} name="bell" cls="sm" /> ${t('set.notif.test')}</button>`}
             ${IS_NATIVE && html`<p class="faint small" style=${{ margin: '8px 0 0' }}>${t('set.notif.battery')}</p>`}
           </div>`}
+        ${state.data && html`
+          <${Setting} wrap title=${t('follow.title')} text=${t('follow.count', ctx.courses.filter((c) => ctx.follows(c.id)).length, ctx.courses.length)}><button class="btn" onClick=${ctx.openFollow}><${Icon} name="bell" cls="sm" /> ${t('follow.choose')}</button><//>`}
         <${Setting} title=${t('set.theme')}>
           <select class="input" value=${s.theme} onChange=${(e) => set({ theme: e.target.value })}>
             ${['system', 'light', 'dark'].map((k) => html`<option value=${k}>${t('set.theme.' + k)}</option>`)}
@@ -1284,6 +1291,36 @@ function SettingsModal({ state, ctx, onClose }) {
           ${IS_DESKTOP && html`<button class="btn" style=${{ color: 'var(--danger-text)' }} onClick=${() => ctx.logout(true)}>${t('set.forget')}</button>`}
         <//>
         <p class="faint small" style=${{ marginBottom: 0 }}>Moodle+ v${state.version}</p>
+      </div>
+    <//>`;
+}
+
+/** Cours suivis : les autres ne donnent ni notification, ni rappel, ni nouveauté dans le fil. */
+function FollowModal({ ctx, onClose }) {
+  const [q, setQ] = useState('');
+  // L'ordre reste celui de l'ouverture : un cours qu'on ne suit plus ne doit pas sauter en bas de la liste pendant qu'on choisit
+  const [order] = useState(() => new Map(ctx.courses.map((c, i) => [c.id, i])));
+  const words = normalize(q).split(' ');
+  const list = [...ctx.courses].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9)).filter((c) => { const name = normalize(`${c.fullname} ${c.shortname}`); return words.every((w) => name.includes(w)); });
+  const ids = list.map((c) => c.id);
+  return html`
+    <${Overlay} onClose=${onClose}>
+      <div class="card modal">
+        <div class="row"><h2 class="grow">${t('follow.title')}</h2><${CloseButton} onClose=${onClose} /></div>
+        <p class="muted small" style=${{ marginTop: 0 }}>${t('follow.text')}</p>
+        <div class="toolbar filters">
+          <input class="input" type="search" placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} />
+          <button class="btn sm" onClick=${() => ctx.setFollow(ids, true)}>${t('follow.all')}</button>
+          <button class="btn sm" onClick=${() => ctx.setFollow(ids, false)}>${t('follow.none')}</button>
+        </div>
+        <div class="faint small">${t('follow.count', ctx.courses.filter((c) => ctx.follows(c.id)).length, ctx.courses.length)}</div>
+        <div class="follow-list">
+          ${list.map((c) => html`
+            <label key=${c.id} class="notify-option">
+              <span class="dot" style=${{ background: ctx.color(c.id) }}></span><span class="grow clamp" dir="auto" title=${c.fullname}>${courseName(c)}</span>
+              <${Switch} on=${ctx.follows(c.id)} label=${courseName(c)} onChange=${(on) => ctx.setFollow(c.id, on)} />
+            </label>`)}
+        </div>
       </div>
     <//>`;
 }
@@ -1359,6 +1396,8 @@ function App() {
   const { route } = entry;
   const data = state?.loggedIn ? state.data : null;
   const feed = state?.feed || [];
+  const unfollowed = state?.settings?.unfollowed;
+  const off = useMemo(() => new Set(unfollowed || []), [unfollowed]); // cours non suivis
 
   // ---------- Messages ----------
   /** Affiche un message ; renvoie une fonction qui le retire. `sticky` : reste jusqu'à ce qu'on le retire. */
@@ -1477,15 +1516,18 @@ function App() {
     const activity = new Map(list.map((c) => [c.id, courseActivity(c)]));
     return {
       // Favoris d'abord, puis les plus récents ; à la fin, ceux que l'étudiant a masqués dans Moodle
-      courses: [...list].sort((a, b) => (b.favourite - a.favourite) || (a.hidden - b.hidden) || activity.get(b.id) - activity.get(a.id)),
+      // Les cours non suivis tout à la fin
+      courses: [...list].sort((a, b) => (off.has(a.id) - off.has(b.id)) || (b.favourite - a.favourite) || (a.hidden - b.hidden) || activity.get(b.id) - activity.get(a.id)),
       byId: new Map(list.map((c) => [c.id, c])),
       colors: new Map([...list].sort((a, b) => a.id - b.id).map((c, i) => [c.id, PALETTE[i % PALETTE.length]])),
       fileCounts: new Map(list.map((c) => [c.id, sum(c.sections, (s) => sum(s.modules, (m) => m.files.filter((f) => !isLink(f)).length))])),
     };
-  }, [data]);
+  }, [data, off]);
 
+  // Les nouveautés et échéances des cours non suivis n'apparaissent pas (la page du cours montre quand même ses échéances)
+  const shown = useMemo(() => (data ? { ...state, feed: feed.filter((i) => !off.has(i.courseId)), data: { ...data, deadlines: (data.deadlines || []).filter((d) => !off.has(d.courseId)) } } : state), [state, off]);
   const news = useMemo(() => {
-    const unread = feed.filter((i) => !i.read);
+    const unread = (shown?.feed || []).filter((i) => !i.read);
     const byCourse = {};
     const newModules = new Set();
     const newFiles = new Set(); // seulement les fichiers ajoutés ou modifiés, pas tout le dossier qui les contient
@@ -1499,9 +1541,9 @@ function App() {
       if (i.type === 'grade') newGrades.add(i.id.split(':').slice(1, 3).join(':')); // g:<cours>:<note>:…
     }
     return { unread: unread.length, byCourse, newModules, newFiles, newAnnouncements, newGrades };
-  }, [feed]);
+  }, [shown]);
   const now = nowS();
-  const due = (days) => (data?.deadlines || []).filter((d) => d.time > now && d.time < now + days * DAY).length;
+  const due = (days) => (shown?.data?.deadlines || []).filter((d) => d.time > now && d.time < now + days * DAY).length;
   const counts = { ...news, urgent: due(2), week: due(7) };
   if (route.fresh) { // nouveauté qu'on vient de toucher : elle compte comme lue, mais l'écran du cours montre encore ce qui est nouveau
     counts.newModules = new Set([...news.newModules, route.fresh.id]);
@@ -1525,6 +1567,14 @@ function App() {
     openPalette: () => setOverlay({ type: 'search' }),
     openSettings: () => setOverlay({ type: 'settings' }),
     openPairing: () => setOverlay({ type: 'pairing' }),
+    openFollow: () => setOverlay({ type: 'follow' }),
+    follows: (id) => !off.has(id),
+    /** Suit (ou ne suit plus) un ou plusieurs cours. Le Moodle est noté : ces numéros ne valent que pour lui. */
+    setFollow: (ids, on) => {
+      const next = new Set(off);
+      for (const id of [].concat(ids)) { if (on) next.delete(id); else next.add(id); }
+      ctx.setSettings({ unfollowed: [...next], unfollowedSite: state.account?.siteUrl });
+    },
     signInAgain: () => setExpired('ask'),
 
     sync: () => attempt(async () => {
@@ -1568,7 +1618,11 @@ function App() {
     copy: (text, message) => attempt(async () => { await api.copy(text); toast(t(message)); }),
     copyMyLink: () => attempt(async () => { await api.copy(await api.pairingLink()); toast(t('set.linkCopied')); }),
     copyToken: () => window.confirm(t('set.mcpConfirm')) && attempt(async () => { await api.copy((await api.exportToken()).token); toast(t('set.mcpCopied')); }),
-    setSettings: (patch) => attempt(async () => { const settings = await api.setSettings(patch); setState((s) => ({ ...s, settings })); }),
+    setSettings: (patch) => attempt(async () => {
+      setState((s) => ({ ...s, settings: { ...s.settings, ...patch } })); // tout de suite : un interrupteur ne doit pas attendre
+      const settings = await api.setSettings(patch);
+      setState((s) => ({ ...s, settings }));
+    }),
     allowNotifications: () => attempt(async () => { const notifPermission = await api.requestNotifications(); setState((s) => ({ ...s, notifPermission })); }),
     testNotification: () => attempt(async () => { await api.testNotification(); toast(t('set.notif.sent')); }),
     logout: (forgetDevice) => {
@@ -1597,7 +1651,7 @@ function App() {
   let view;
   if (!data) view = html`<${FirstSync} ctx=${ctx} state=${state} />`;
   else if (course) view = html`<${CourseView} key=${course.id} course=${course} ctx=${ctx} state=${state} route=${route} counts=${counts} />`;
-  else if (View) view = html`<${View} ctx=${ctx} state=${state} counts=${counts} />`;
+  else if (View) view = html`<${View} ctx=${ctx} state=${shown} counts=${counts} />`;
   else view = html`<div class="content-inner"><${Empty} icon="book" title=${t('course.notFound')} text=${t('course.notFoundText')}><button class="btn" onClick=${() => go({ view: 'courses' })}>${t('nav.courses')}</button><//></div>`;
 
   const close = () => setOverlay(null);
@@ -1615,6 +1669,7 @@ function App() {
     </div>
     <${BottomNav} ctx=${ctx} route=${route} counts=${counts} />
     ${overlay?.type === 'pairing' && html`<${PairingModal} ctx=${ctx} onClose=${close} />`}
+    ${overlay?.type === 'follow' && data && html`<${FollowModal} ctx=${ctx} onClose=${close} />`}
     ${overlay?.type === 'search' && data && html`<${Palette} ctx=${ctx} onClose=${close} />`}
     ${overlay?.type === 'settings' && html`<${SettingsModal} state=${state} ctx=${ctx} onClose=${close} />`}
     ${overlay?.type === 'announcement' && data && html`<${AnnouncementModal} ctx=${ctx} courseId=${overlay.courseId} id=${overlay.id} item=${overlay.item} onClose=${close} />`}

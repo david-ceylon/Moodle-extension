@@ -83,7 +83,7 @@ function notificationsOn(state) {
 
 function sendReminders(state, deadlines, courses, now) {
   if (!notificationsOn(state) || (state.settings && state.settings.notifyReminders === false)) return 0;
-  var r = MS.dueReminders(deadlines, kvGet(KV_SENT) || {}, now, { courses: courses || [] }, lang(state));
+  var r = MS.dueReminders(MS.followed(deadlines, state.settings), kvGet(KV_SENT) || {}, now, { courses: courses || [] }, lang(state));
   kvSet(KV_SENT, r.sent);
   notify(r.reminders);
   return r.reminders.length;

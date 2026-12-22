@@ -9,7 +9,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, Notification, safeStorage, n
 const { Store } = require('./store');
 const { MoodleClient, MoodleError, findSite, isAuthError, stripToken, safeName, planFiles } = require('./moodle-client');
 const { loginWithBrowser, openMoodlePage, clearAllSessionData } = require('./auth');
-const { fetchEverything, applySync, mapLimit, filterForNotification, buildNotifications, dueReminders, DEFAULT_NOTIFY } = require('./sync');
+const { fetchEverything, applySync, mapLimit, followed, settingsForSite, filterForNotification, buildNotifications, dueReminders, DEFAULT_NOTIFY } = require('./sync');
 const { createDemoClient } = require('./demo');
 const QRCode = require('qrcode');
 
@@ -180,7 +180,7 @@ function checkReminders() {
   const data = store.get('data', null);
   if (!data || !s.notifications || !s.notifyReminders || !Notification.isSupported()) return;
   const sent = store.get('sentReminders', {});
-  const r = dueReminders(data.deadlines, sent, Math.floor(Date.now() / 1000), data, lang());
+  const r = dueReminders(followed(data.deadlines, s), sent, Math.floor(Date.now() / 1000), data, lang());
   if (JSON.stringify(r.sent) !== JSON.stringify(sent)) store.set('sentReminders', r.sent);
   for (const n of r.reminders) showNotification(n.title, n.body, 'deadlines');
 }
@@ -322,7 +322,7 @@ function registerIpc() {
     if (!keep) store.delete(...SYNC_KEYS);
     store.setSecret('token', result.token);
     if (result.privateToken) store.setSecret('privateToken', result.privateToken); else store.delete('privateToken');
-    store.set('account', { siteUrl, siteName, launchUrl });
+    store.assign({ account: { siteUrl, siteName, launchUrl }, settings: settingsForSite(store.get('settings'), siteUrl) });
     client = next;
     syncError = null;
     expiredShown = false;
@@ -333,7 +333,7 @@ function registerIpc() {
 
   ipcMain.handle('demo:start', async () => {
     store.delete(...SYNC_KEYS, 'token', 'privateToken');
-    store.set('account', DEMO_ACCOUNT);
+    store.assign({ account: DEMO_ACCOUNT, settings: settingsForSite(store.get('settings'), DEMO_ACCOUNT.siteUrl) });
     client = createDemoClient();
     syncError = null;
     scheduleAutoSync();

@@ -921,10 +921,25 @@ const NT = {
 };
 const tx = (lang) => NT[lang] || NT.fr;
 
+/**
+ * Nouveautés ou échéances des cours suivis (celles sans cours sont gardées). On enregistre les cours NON suivis :
+ * un cours qui vient de s'ouvrir est donc suivi sans rien faire.
+ */
+function followed(items, settings) {
+  const off = new Set((settings && settings.unfollowed) || []);
+  return (items || []).filter((i) => !off.has(i.courseId));
+}
+
+/** Réglages à garder en se connectant à `siteUrl` : les numéros de cours d'un autre Moodle y désigneraient d'autres cours. */
+function settingsForSite(settings, siteUrl) {
+  const { unfollowed, unfollowedSite, ...rest } = settings || {};
+  return unfollowedSite === siteUrl ? { ...rest, unfollowed, unfollowedSite } : rest;
+}
+
 /** Garde uniquement les nouveautés dont l'utilisateur veut être prévenu. */
 function filterForNotification(items, settings) {
   const s = { ...DEFAULT_NOTIFY, ...(settings || {}) };
-  return items.filter((i) => {
+  return followed(items, s).filter((i) => {
     if (i.read) return false; // notification déjà lue sur le site de Moodle
     if (i.type === 'announcement') return s.notifyAnnouncements;
     if (i.type === 'grade') return s.notifyGrades;
@@ -1054,7 +1069,7 @@ function notificationId(str) {
 const MoodleSync = {
   fetchEverything, buildSnapshot, diff, mergeFeed, applySync, mapLimit, isDormant,
   stripHtml, oneLine, decodeEntities, extractLinks, cut, nameCourses,
-  filterForNotification, buildNotifications, dueReminders, formatDue, notificationId, DEFAULT_NOTIFY,
+  followed, settingsForSite, filterForNotification, buildNotifications, dueReminders, formatDue, notificationId, DEFAULT_NOTIFY,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = MoodleSync;
 else globalThis.MoodleSync = MoodleSync;

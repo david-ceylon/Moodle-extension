@@ -16,6 +16,35 @@ test('la tâche d’arrière-plan se charge sans URL/URLSearchParams/Intl et dé
   assert.deepStrictEqual(Object.keys(r.handlers).sort(), ['checkMoodle', 'logout', 'settings', 'syncState', 'test']);
 });
 
+test('arrière-plan Android : rien pour les cours non suivis (ni nouveauté, ni rappel)', async () => {
+  const server = await mock.start();
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const r = makeRunner();
+    const data = await fetchEverything(new MoodleClient(origin, server.TOKEN));
+    const quizCourse = data.deadlines.find((d) => d.time - Date.now() / 1000 < 86400).courseId;
+    const state = (settings) => ({
+      account: { siteUrl: origin, token: server.TOKEN },
+      snapshot: buildSnapshot(data),
+      lastSync: Math.floor(Date.now() / 1000),
+      settings: { notifications: true, ...settings },
+      deadlines: data.deadlines,
+      courses: data.courses.map((c) => ({ id: c.id, shortname: c.shortname, fullname: c.fullname })),
+    });
+    assert.strictEqual((await r.dispatch('syncState', state({ unfollowed: [quizCourse] }))).reminders, 0, 'pas de rappel');
+    // Plus aucun cours suivi : ce que publie un enseignant n'est pas annoncé
+    await r.dispatch('settings', { settings: { unfollowed: data.courses.map((c) => c.id) } });
+    await fetch(origin + '/__publish');
+    assert.strictEqual((await r.dispatch('checkMoodle', {})).newItems, 0);
+    assert.strictEqual(r.notifications.length, 0);
+    // Le cours suivi de nouveau : son rappel arrive
+    await r.dispatch('settings', { settings: { unfollowed: [] } });
+    assert.strictEqual((await r.dispatch('checkMoodle', {})).reminders, 1);
+  } finally {
+    server.close();
+  }
+});
+
 test('arrière-plan : rappels, nouveautés, pas de doublon, session expirée, déconnexion', async () => {
   const server = await mock.start();
   const origin = `http://127.0.0.1:${server.address().port}`;

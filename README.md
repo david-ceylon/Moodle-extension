@@ -80,7 +80,9 @@ Environ **toutes les 30 minutes**, Android réveille une petite tâche de Moodle
 - **nouvelle note** ;
 - **rappels d'échéance** : quand il reste moins de 24 h, puis moins de 2 h. Un devoir déjà rendu disparaît des échéances Moodle, donc il ne déclenche plus de rappel.
 
-Chaque type se règle dans **Réglages → Notifications**, avec un bouton **Tester une notification**. Si votre session Moodle expire, une notification vous demande de vous reconnecter.
+Chaque type se règle dans **Réglages → Notifications**, avec un bouton **Tester une notification**.
+
+**Choisir les cours suivis** : *Cours → Choisir les cours suivis* (ou *Réglages → Cours suivis*, ou le bouton **Suivi / Suivre** en haut de la page d'un cours). Un cours non suivi ne donne plus ni notification, ni rappel d'échéance, ni nouveauté dans le fil. Il reste consultable, à la fin de *Mes cours*. Les nouveaux cours sont suivis d'office. Si votre session Moodle expire, une notification vous demande de vous reconnecter.
 
 > Android décide de l'heure exacte (au minimum toutes les 15 minutes, souvent un peu plus quand le téléphone dort). Sur certains téléphones (Xiaomi, Samsung, Huawei…), il faut autoriser Moodle+ à fonctionner en arrière-plan : *Paramètres → Applis → Moodle+ → Batterie → Sans restriction*.
 
