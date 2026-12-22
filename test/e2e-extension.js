@@ -14,6 +14,8 @@ const mock = require('./mock-moodle-server');
 (async () => {
   const outDir = process.argv[2] || path.join(__dirname, '..', 'screenshots');
   fs.mkdirSync(outDir, { recursive: true });
+  /** Pictures for whoever wants to look: not a check, and a machine without a graphics card may refuse to take them. */
+  const shot = (p, name) => p.screenshot({ path: path.join(outDir, name) }).catch((e) => console.warn('📸 no picture', name, '—', e.message.split('\n')[0]));
   const ext = path.join(__dirname, '..', 'dist-extension');
   const server = await mock.start();
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -33,7 +35,7 @@ const mock = require('./mock-moodle-server');
     page.on('pageerror', (e) => console.error('page error:', e.message));
     await page.waitForSelector('.login-card input');
     console.log('🏫 site already filled in:', await page.inputValue('.login-card input'));
-    await page.screenshot({ path: path.join(outDir, '40-extension-sign-in.png') });
+    await shot(page, '40-extension-sign-in.png');
 
     await page.fill('.login-card input', origin);
     await page.click('text=Continuer');
@@ -55,8 +57,8 @@ const mock = require('./mock-moodle-server');
     await login.click('button');
 
     await page.waitForSelector('.feed-item', { timeout: 15000 }).catch(async (e) => {
-      await page.screenshot({ path: path.join(outDir, 'debug-ext.png') });
-      if (!login.isClosed()) await login.screenshot({ path: path.join(outDir, 'debug-ext-popup.png') });
+      await shot(page, 'debug-ext.png');
+      if (!login.isClosed()) await shot(login, 'debug-ext-popup.png');
       throw e;
     });
     console.log('✅ signed in from the extension:', await page.locator('.feed-item').count(), 'news items');
@@ -66,7 +68,7 @@ const mock = require('./mock-moodle-server');
     const before = Number(await badge());
     assert.ok(before > 0, 'counter on the icon');
     assert.deepEqual(await sw.evaluate(async () => (await chrome.alarms.getAll()).map((a) => [a.name, a.periodInMinutes])), [['moodle-check', 30]]);
-    await page.screenshot({ path: path.join(outDir, '41-extension-feed.png') });
+    await shot(page, '41-extension-feed.png');
 
     // Background sync (tab open or not): a teacher publishes, the background task sees it and notifies
     await fetch(origin + '/__publish');
@@ -125,7 +127,7 @@ const mock = require('./mock-moodle-server');
     await page.click('.modal .lang-switch button[lang=he]');
     await page.click('.modal button[title]');
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(outDir, '42-extension-hebrew.png') });
+    await shot(page, '42-extension-hebrew.png');
     assert.deepEqual([await page.evaluate(() => document.documentElement.dir), await page.locator('.topbar h1').innerText()], ['rtl', 'עדכונים']);
     console.log('🌍 Hebrew in the extension');
   } catch (e) {
