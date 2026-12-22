@@ -13,7 +13,7 @@ on:
       - 'capacitor.config.json'
       - 'package.json'
       - 'package-lock.json'
-      - 'scripts/build-web.js'
+      - 'scripts/**'
       - '.github/workflows/android.yml'
 
 permissions:

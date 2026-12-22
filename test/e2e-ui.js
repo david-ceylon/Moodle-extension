@@ -221,7 +221,7 @@ test('course: the tabs tell where the news is, and grades that were looked at co
   assert.equal(await page.locator('.feed-item .pill.new').count(), 3, 'the oldest one isn’t news');
   await page.locator('.feed-item:has(.pill.new)').first().click();
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.feed-item .pill.new').count(), 2);
+  await page.waitForFunction(() => document.querySelectorAll('.feed-item .pill.new').length === 2); // saved, then shown
   assert.equal(await badge(), before - 3);
   await page.click('.tab:has-text("Notes")');
   assert.equal(await page.locator('.grade-row').count(), 2);
@@ -554,6 +554,116 @@ test('phone: choosing the followed courses', { context: PHONE }, async ({ page }
   assert.equal(await unread(), before);
 });
 
+test('phone: notification settings, per kind and per course', { context: PHONE, notifications: true }, async ({ page }) => {
+  const settings = () => page.evaluate(() => window.moodle.getState().then((s) => s.settings));
+  const saved = async (check) => {
+    for (let i = 0; i < 100; i++) { if (check(await settings())) return; await page.waitForTimeout(50); }
+    assert.fail(`not saved: ${check} ${JSON.stringify(await settings())}`);
+  };
+  const option = (text) => page.locator('.notify-group', { hasText: text });
+  await page.locator('.topbar .mobile-only').click();
+  // Turning off new files leaves the others as they are
+  await option('Nouveaux fichiers et activités').locator('.switch').click();
+  await saved((s) => !s.notifyContent && s.notifyUpdates && s.notifyMoodle);
+  await option('Nouvelles notes').locator('.notify-details .switch').click();
+  await saved((s) => s.hideGrades);
+  await option('Nouvelles notes').locator('.switch').first().click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('.notify-details')].some((el) => /afficher la note/.test(el.textContent)));
+  // Reminders: 3 days and 24 h; without any delay left, they are turned off
+  const hour = (text) => option('Rappels avant une échéance').locator('.chip', { hasText: text });
+  await hour('3 jours').click();
+  await hour(/^2 h$/).click();
+  await saved((s) => s.reminderHours.join() === "72,24");
+  await hour('3 jours').click();
+  await hour('24 h').click();
+  await saved((s) => !s.notifyReminders);
+  await option('Rappels avant une échéance').locator('.switch').click();
+  await saved((s) => s.notifyReminders && s.reminderHours.join() === "24");
+  // Quiet hours and daily summary
+  await option('Heures calmes').locator('.switch').click();
+  await option('Heures calmes').locator('input').first().fill('23:15');
+  await option('Heures calmes').locator('input').last().fill('06:30');
+  await option('Résumé une fois par jour').locator('.switch').click();
+  await option('Résumé une fois par jour').locator('input').fill('17:45');
+  await saved((s) => s.digest.on && s.digest.at === 1065);
+  assert.deepEqual((await settings()).quietHours, { on: true, from: 1395, to: 390 });
+  assert.deepEqual(await outside(page), [], 'settings');
+  await page.reload();
+  await page.locator('.topbar .mobile-only').click();
+  assert.equal(await option('Heures calmes').locator('input').first().inputValue(), '23:15');
+  await page.click('.modal button[title="Fermer"]');
+
+  // Per course: from the list, then from the page of the course
+  await page.locator('.bottom-nav button').nth(2).click();
+  await page.click('.toolbar button:has-text("Choisir les cours suivis")');
+  const row = page.locator('.follow-row').nth(1);
+  const name = await row.locator('.clamp').textContent();
+  await row.locator('select').selectOption('important');
+  await saved((s) => Object.values(s.courseLevels || {}).join() === "important");
+  assert.deepEqual(await outside(page), [], 'followed courses');
+  await row.locator('.switch').click();
+  await page.waitForFunction(() => document.querySelectorAll('.follow-row select').length === 65); // not followed: nothing to choose
+  await row.locator('.switch').click();
+  await page.waitForFunction(() => document.querySelectorAll('.follow-row select').length === 66);
+  await page.click('.modal button[title="Fermer"]');
+  await page.locator(`.course-card:has-text("${name}")`).first().click();
+  assert.equal(await page.locator('.course-hero select').inputValue(), 'important');
+  await page.locator('.course-hero select').selectOption('all');
+  await saved((s) => !Object.keys(s.courseLevels).length);
+});
+
+test('notifications: each one opens its screen, and those of the quiet hours wait', { notifications: true }, async ({ page, campus }) => {
+  const announce = (id) => {
+    campus.discussions[900].unshift({ id, discussion: id, subject: `Sortie ${id}`, message: '<p>Prenez des bottes.</p>', userfullname: 'Dana', created: Math.floor(Date.now() / 1000), timemodified: Math.floor(Date.now() / 1000), modified: Math.floor(Date.now() / 1000), attachments: [] });
+  };
+  const sent = () => page.evaluate(() => window.shownNotifications.map((n) => ({ title: n.title, route: n.route })));
+  const held = () => page.evaluate(() => window.MoodleWebCore.openKV().get('heldNews').then((h) => (h ? h.items.length : 0)));
+  const visibility = (state) => page.evaluate((v) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }, state);
+  // After the first sync: reminders only, everything else is already there
+  for (const n of await sent()) assert.deepEqual([n.title.slice(0, 1), n.route], ['⏰', { view: 'deadlines' }]);
+  await page.evaluate(() => { window.shownNotifications = []; return window.moodle.setSettings({ notifyReminders: false }); });
+  announce(7001);
+  await page.evaluate(() => window.moodle.sync());
+  await page.waitForFunction(() => window.shownNotifications.length === 1);
+  const [first] = await sent();
+  assert.match(first.title, /^Annonce · /);
+  assert.deepEqual(first.route, { view: 'course', courseId: first.route.courseId, tab: 'announcements', open: 7001 });
+
+  // Page in the background during the quiet hours: nothing is shown, then everything afterwards
+  const minute = await page.evaluate(() => new Date().getHours() * 60 + new Date().getMinutes());
+  await page.evaluate((m) => window.moodle.setSettings({ quietHours: { on: true, from: (m + 1430) % 1440, to: (m + 60) % 1440 } }), minute);
+  await visibility('hidden');
+  announce(7002);
+  await page.evaluate(() => window.moodle.sync());
+  await page.waitForFunction(() => window.MoodleWebCore.openKV().get('heldNews').then((h) => h && h.items.length === 1));
+  assert.equal((await sent()).length, 1);
+  await page.evaluate(() => window.moodle.setSettings({ quietHours: { on: false, from: 0, to: 0 } }));
+  await page.evaluate(() => window.moodle.sync());
+  await page.waitForFunction(() => window.shownNotifications.length === 2);
+  assert.equal((await sent())[1].route.open, 7002);
+  // Seen in the page before the end of the quiet hours: no notification any more
+  await page.evaluate((m) => window.moodle.setSettings({ quietHours: { on: true, from: (m + 1430) % 1440, to: (m + 60) % 1440 } }), minute);
+  announce(7003);
+  await page.evaluate(() => window.moodle.sync());
+  await page.waitForFunction(() => window.MoodleWebCore.openKV().get('heldNews').then((h) => h && h.items.length === 1));
+  await visibility('visible');
+  await page.waitForFunction(() => window.MoodleWebCore.openKV().get('heldNews').then((h) => !h));
+  assert.equal(await held(), 0);
+
+  // The app is closed. Touching a notification about an announcement it has never seen: it opens there after a sync
+  const base = page.url().split('#')[0];
+  await page.goto('about:blank');
+  announce(7004);
+  await page.goto(`${base}#open=${encodeURIComponent(JSON.stringify({ ...first.route, open: 7004 }))}`);
+  await page.waitForSelector('.modal:has-text("Sortie 7004")');
+  assert.match(await page.textContent('.modal'), /Prenez des bottes/);
+  assert.equal(page.url(), base, 'the address is clean again');
+  await page.keyboard.press('Escape');
+  assert.match(await page.locator('.tab.active').textContent(), /Annonces/);
+  await page.goBack();
+  await page.waitForSelector('.stat-value'); // back to the feed
+});
+
 test('sign-out: confirmed, and nothing is left', {}, async ({ page }) => {
   await page.click('.nav-item:has-text("Échéances")');
   await page.locator('.course-nav .nav-item').first().click();
@@ -613,7 +723,13 @@ async function run(browser, base, { options, fn }) {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.addInitScript(({ corrupt }) => {
+    if (options.notifications) await context.grantPermissions(['notifications']);
+    await page.addInitScript(({ corrupt, notifications }) => {
+      if (notifications && window.ServiceWorkerRegistration) {
+        window.shownNotifications = [];
+        Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+        ServiceWorkerRegistration.prototype.showNotification = async (title, o) => { window.shownNotifications.push({ title, body: o.body, route: o.data.route }); };
+      }
       window.openedUrls = [];
       window.open = (url) => { window.openedUrls.push(url); return null; };
       if (!corrupt) return;
@@ -623,7 +739,7 @@ async function run(browser, base, { options, fn }) {
         get: () => bridge,
         set: (v) => { bridge = v; const { on } = v; v.on = (ch, cb) => on(ch, ch === 'state' ? (s) => { if (s.data) delete s.data.courses[7].grades; cb(s); } : cb); },
       });
-    }, { corrupt: options.corrupt });
+    }, { corrupt: options.corrupt, notifications: options.notifications });
     await page.goto(link);
     if (options.ready !== false) {
       await page.waitForSelector('.feed-item');
@@ -635,7 +751,7 @@ async function run(browser, base, { options, fn }) {
       }
     }
     await fn({ page, context, server, campus, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
-    if (!options.corrupt) assert.deepEqual(errors, [], 'errors in the page');
+    if (!options.corrupt) assert.deepEqual(errors, []);
   } finally {
     await context.close();
     server.close();

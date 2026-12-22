@@ -1,0 +1,86 @@
+# Tests everything on every branch and pull request. Publishes nothing: the other workflows do, from the main branch only.
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    # A branch of this repository is already tested when it is pushed: only pull requests from forks are tested as such
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+
+  interface:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: interface
+            run: WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js
+          - name: Android app
+            run: NATIVE=1 node scripts/build-web.js && node test/e2e-android.js
+          - name: Chrome extension
+            run: EXT_DEV=1 node scripts/build-extension.js && xvfb-run -a node test/e2e-extension.js
+          - name: desktop
+            run: xvfb-run -a node test/e2e.js
+          - name: phone pairing
+            run: WEB_DEV=1 node scripts/build-web.js && xvfb-run -a node test/e2e-phone.js
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Browser
+        run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: ${{ matrix.run }}
+
+  android-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    name: Android build (nothing published)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: NATIVE=1 node scripts/build-web.js && npx cap sync android
+      - name: Debug build
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace

@@ -76,7 +76,8 @@ const mock = require('./mock-moodle-server');
     await fetch(origin + '/__publish');
     await win.click('button[title="Synchroniser maintenant"]');
     await win.waitForSelector('.toast');
-    console.log('🔄', await win.locator('.toast').first().innerText());
+    await win.waitForSelector('.toast:has-text("nouveauté trouvée")');
+    console.log('🔄 new file found by the sync');
     await shot(win, '10-after-sync');
 
     // Download of a real file (with the token) into the local cache
@@ -86,7 +87,8 @@ const mock = require('./mock-moodle-server');
       try { await window.moodle.openFile({ url: f.url, name: f.name }); } catch (e) { /* no PDF reader in the container */ }
     });
     const cached = fs.readdirSync(path.join(userData, 'fichiers')).flatMap((d) => fs.readdirSync(path.join(userData, 'fichiers', d)));
-    console.log('⬇️  file downloaded:', cached.join(', '));
+    assert.equal(cached.length, 1);
+    console.log('⬇️  file downloaded:', cached[0]);
     await win.click('.nav-item:has-text("Mes cours")');
     await win.click('button[title="Réglages"]');
     await shot(win, '11-settings');
@@ -94,7 +96,7 @@ const mock = require('./mock-moodle-server');
     // Languages: Hebrew (right to left), then English, then back to French
     await win.click('.modal .lang-switch button[lang=he]');
     await win.waitForTimeout(300);
-    console.log('🌍 Hebrew: dir =', await win.evaluate(() => document.documentElement.dir), '— title:', await win.locator('.modal h2').innerText());
+    assert.deepEqual([await win.evaluate(() => document.documentElement.dir), await win.locator('.modal h2').innerText()], ['rtl', 'הגדרות']);
     await win.click('.modal button[title]');
     await win.click('.nav-item >> nth=0');
     await shot(win, '12-hebrew');
@@ -108,11 +110,20 @@ const mock = require('./mock-moodle-server');
     await shot(win, '14-english');
     await win.click('.user-card button');
     await win.click('.modal .lang-switch button[lang=fr]');
-    console.log('🌍 back to French:', await win.locator('.modal h2').innerText());
-    const files = fs.readdirSync(userData);
-    console.log('📁 userData:', files.join(', '));
+    assert.equal(await win.locator('.modal h2').innerText(), 'Réglages');
+    console.log('🌍 Hebrew, English, then French again');
+
+    // Settings of the notifications: complete in the interface, saved only when chosen
+    await win.click('.notify-group:has-text("Heures calmes") .switch');
+    await win.click('.notify-group:has-text("Nouveaux fichiers et activités") .switch');
+    await win.waitForTimeout(200);
+    const { settings } = JSON.parse(fs.readFileSync(path.join(userData, 'moodle-plus.json'), 'utf8'));
+    assert.deepEqual([settings.quietHours, settings.notifyContent, settings.notifyUpdates, settings.digest], [{ on: true, from: 1320, to: 420 }, false, true, undefined]);
+    console.log('🌙 notification settings saved');
     const store = JSON.parse(fs.readFileSync(path.join(userData, 'moodle-plus.json'), 'utf8'));
-    console.log('🔐 token stored encrypted:', store.token?.enc, '— no plain-text value:', !JSON.stringify(store).includes(server.TOKEN));
+    // Without a system keychain (as in a container), the token can only be stored as it is, in a file reserved for the user
+    if (store.token.enc) assert.ok(!JSON.stringify(store).includes(server.TOKEN), 'token readable in the file');
+    console.log('🔐 token stored encrypted:', store.token.enc);
 
     // Forget this device: data, token and opened files are erased
     await win.evaluate(() => { window.confirm = () => true; });

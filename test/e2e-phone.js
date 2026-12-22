@@ -4,6 +4,7 @@
  * → link opened in a phone browser (iPhone emulation) → courses shown.
  *   WEB_DEV=1 node scripts/build-web.js && xvfb-run -a node test/e2e-phone.js [screenshots-folder]
  */
+const assert = require('assert');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -58,7 +59,8 @@ const mock = require('./mock-moodle-server');
     await phone.screenshot({ path: path.join(outDir, '21-phone-home.png') });
     await phone.goto(phoneLink);
     await phone.waitForSelector('.feed-item', { timeout: 30000 });
-    console.log('📱 phone signed in, URL cleaned:', !phone.url().includes('pair='), '—', await phone.locator('.feed-item').count(), 'news items');
+    assert.ok(!phone.url().includes('pair='), 'the token stays in the address');
+    console.log('📱 phone signed in:', await phone.locator('.feed-item').count(), 'news items');
     await phone.waitForTimeout(400);
     await phone.screenshot({ path: path.join(outDir, '22-phone-feed.png') });
     await phone.click('.bottom-nav button:has-text("Échéances")');
@@ -72,7 +74,8 @@ const mock = require('./mock-moodle-server');
     // 4. Reload: the data stayed on the phone
     await phone.reload();
     await phone.waitForSelector('.bottom-nav');
-    console.log('💾 after a reload, still signed in:', (await phone.locator('.login-card').count()) === 0);
+    assert.equal(await phone.locator('.login-card').count(), 0);
+    console.log('💾 after a reload, still signed in');
   } catch (e) {
     console.error('❌', e);
     process.exitCode = 1;
