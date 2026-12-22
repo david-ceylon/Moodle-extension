@@ -9,7 +9,8 @@ const { app, BrowserWindow, ipcMain, shell, dialog, Notification, safeStorage, n
 const { Store } = require('./store');
 const { MoodleClient, MoodleError, findSite, isAuthError, stripToken, safeName, planFiles } = require('./moodle-client');
 const { loginWithBrowser, openMoodlePage, clearAllSessionData } = require('./auth');
-const { fetchEverything, applySync, mapLimit, followed, settingsForSite, filterForNotification, buildNotifications, dueReminders, DEFAULT_NOTIFY } = require('./sync');
+const { fetchEverything, applySync, mapLimit } = require('./sync');
+const { completeSettings, changeSettings, settingsForSite, defaultLang, planNews, planReminders } = require('./notify');
 const { createDemoClient, DEMO_ACCOUNT } = require('./demo');
 const QRCode = require('qrcode');
 
@@ -18,8 +19,7 @@ const DEMO_FLAG = process.argv.includes('--demo');
 if (process.env.MOODLEPLUS_USER_DATA) app.setPath('userData', process.env.MOODLEPLUS_USER_DATA);
 // Address of the phone web app (published by GitHub Pages, see .github/workflows/web.yml)
 const DEFAULT_WEB_APP_URL = 'https://david-ceylon.github.io/Moodle-extension/';
-const DEFAULT_SETTINGS = { autoSyncMinutes: 30, notifications: true, theme: 'system', webAppUrl: DEFAULT_WEB_APP_URL, ...DEFAULT_NOTIFY };
-const SYNC_KEYS = ['data', 'snapshot', 'feed', 'lastSync', 'sentReminders'];
+const SYNC_KEYS = ['data', 'snapshot', 'feed', 'lastSync', 'sentReminders', 'heldNews'];
 const DAY = 86400;
 
 const TEXTS = {
@@ -27,7 +27,7 @@ const TEXTS = {
   en: { demoTitle: 'Demo mode', demoText: 'Demo files aren’t real. Sign in to your Moodle to open and download your actual documents.', saveHere: 'Save here' },
   he: { demoTitle: 'מצב הדגמה', demoText: 'הקבצים בהדגמה אינם אמיתיים. התחברו ל-Moodle שלכם כדי לפתוח ולהוריד את המסמכים האמיתיים.', saveHere: 'שמירה כאן' },
 };
-const say = (k) => (TEXTS[lang()] || TEXTS.fr)[k];
+const say = (k) => (TEXTS[settings().lang] || TEXTS.fr)[k];
 
 let mainWindow = null;
 let store = null;
@@ -51,14 +51,8 @@ function account() {
 }
 
 function settings() {
-  return { ...DEFAULT_SETTINGS, ...store.get('settings', {}) };
-}
-
-/** Language chosen in the settings, otherwise the system's (Hebrew, otherwise French). */
-function lang() {
-  const l = store && settings().lang;
-  if (l) return l;
-  return /^(he|iw)/.test(app.getLocale()) ? 'he' : 'fr';
+  const saved = store.get('settings', {});
+  return { webAppUrl: DEFAULT_WEB_APP_URL, ...completeSettings(saved), lang: saved.lang || defaultLang(app.getLocale()) };
 }
 
 function publicState() {
@@ -147,41 +141,37 @@ async function syncWith(c, manual) {
   store.assign({
     data, snapshot: r.snapshot, feed: r.feed, lastSync: now,
     account: { ...account(), siteName: data.site.name || account().siteName },
-    ...(r.otherUser ? { sentReminders: {} } : {}),
+    ...(r.otherUser ? { sentReminders: {}, heldNews: null } : {}),
   });
-  if (!r.first && r.newItems.length) notifyNewItems(r.newItems, data);
-  checkReminders();
+  announce(r.first ? [] : r.newItems);
   return { newItems: r.newItems.length };
 }
 
 // Without a reference, a notification can be destroyed before it is clicked
 const shownNotifications = new Set();
-function showNotification(title, body, view) {
-  const n = new Notification({ title, body: body || '', silent: false });
+function showNotification({ title, body, largeBody, route }) {
+  const n = new Notification({ title, body: largeBody || body, silent: false });
   const forget = () => shownNotifications.delete(n);
   shownNotifications.add(n);
-  n.on('click', () => { forget(); showWindow({ view }); });
+  n.on('click', () => { forget(); showWindow(route); });
   n.on('close', forget);
   n.on('failed', forget);
   n.show();
 }
 
-function notifyNewItems(items, data) {
-  const s = settings();
-  if (!s.notifications || !Notification.isSupported()) return;
-  const wanted = filterForNotification(items, s);
-  for (const n of buildNotifications(wanted, data, 3, lang())) showNotification(n.title, n.largeBody || n.body, 'feed');
-}
-
-/** Deadline reminders — checked after each sync and every 10 min. */
-function checkReminders() {
-  const s = settings();
+/**
+ * Sends the news (`items`, plus those that were waiting for the end of the quiet hours or for the daily summary)
+ * and the deadline reminders. Called after each sync and every 10 min.
+ */
+function announce(items = []) {
   const data = store.get('data', null);
-  if (!data || !s.notifications || !s.notifyReminders || !Notification.isSupported()) return;
-  const sent = store.get('sentReminders', {});
-  const r = dueReminders(followed(data.deadlines, s), sent, Math.floor(Date.now() / 1000), data, lang());
-  if (JSON.stringify(r.sent) !== JSON.stringify(sent)) store.set('sentReminders', r.sent);
-  for (const n of r.reminders) showNotification(n.title, n.body, 'deadlines');
+  if (!data || !Notification.isSupported()) return;
+  const s = settings();
+  const common = { settings: s, data, now: Math.floor(Date.now() / 1000), lang: s.lang };
+  const news = planNews({ ...common, items, held: store.get('heldNews', null) });
+  const due = planReminders({ ...common, deadlines: data.deadlines, sent: store.get('sentReminders', {}) });
+  store.assign({ heldNews: mainWindow?.isFocused() ? null : news.held, sentReminders: due.sent }); // window in front: these news are on screen
+  [...news.notifications, ...due.reminders].forEach(showNotification);
 }
 
 function scheduleAutoSync() {
@@ -465,7 +455,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:set', (_e, patch) => {
-    store.set('settings', { ...store.get('settings', {}), ...patch });
+    store.set('settings', changeSettings(store.get('settings', {}), patch));
     if (patch.theme) nativeTheme.themeSource = patch.theme;
     if ('autoSyncMinutes' in patch) scheduleAutoSync();
     return settings();
@@ -500,6 +490,7 @@ function createWindow() {
   });
   // A file or link dropped on the window must not replace the interface
   mainWindow.webContents.on('will-navigate', (e) => e.preventDefault());
+  mainWindow.on('focus', () => { if (store.get('heldNews', null)) store.set('heldNews', null); });
   mainWindow.on('closed', () => (mainWindow = null));
 }
 
@@ -534,7 +525,7 @@ if (!app.requestSingleInstanceLock()) {
     client = buildClient();
     createWindow();
     scheduleAutoSync();
-    setInterval(() => { try { checkReminders(); } catch { /* no data */ } }, 10 * 60 * 1000);
+    setInterval(() => { try { announce(); } catch (e) { console.warn('Notifications:', e.message); } }, 10 * 60 * 1000);
 
     // Sync at startup (in the background) if already signed in
     if (client) mainWindow.webContents.once('did-finish-load', () => syncIfStale(60));

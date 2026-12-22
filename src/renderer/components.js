@@ -76,6 +76,14 @@ export function Switch({ on, onChange, label }) {
   return html`<button type="button" class=${'switch' + (on ? ' on' : '')} onClick=${() => onChange(!on)} role="switch" aria-checked=${!!on} aria-label=${label}></button>`;
 }
 
+/** What a followed course may announce (see courseLevel in notify.js). */
+export function LevelSelect({ courseId, ctx, cls = '' }) {
+  return html`
+    <select class=${`input level ${cls}${ctx.levelOf(courseId) === 'all' ? '' : ' set'}`} aria-label=${t('level.title')} title=${t('level.title')} value=${ctx.levelOf(courseId)} onChange=${(e) => ctx.setLevel(courseId, e.target.value)}>
+      ${['all', 'important', 'none'].map((k) => html`<option value=${k}>${t('level.' + k)}</option>`)}
+    </select>`;
+}
+
 /** Rest of a long list: added by itself when the bottom is reached (the button is a fallback). */
 export function More({ left, onMore }) {
   const ref = useRef(null);

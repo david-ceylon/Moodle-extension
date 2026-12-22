@@ -1,6 +1,6 @@
 // Moodle+ — interface (Preact + htm, no build step). This file holds the state of the app and shows the right screen.
 import { html, render, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useErrorBoundary } from './preact.js';
-import { t, setLang, LANGS } from './i18n.js';
+import { t, setLang } from './i18n.js';
 import { nowS, courseName, courseActivity, subfolder, isolate, fileNameOf } from './format.js';
 import { api, IS_DESKTOP, DAY } from './env.js';
 import { Icon } from './icons.js';
@@ -25,11 +25,6 @@ const TITLES = { feed: 'nav.feed', deadlines: 'nav.deadlines', courses: 'nav.cou
 const VIEWS = { feed: FeedView, deadlines: DeadlinesView, courses: CoursesView, files: FilesView, grades: GradesView };
 
 /** Language on first launch: Hebrew if the browser is in Hebrew, otherwise French (English is chosen in the settings). */
-function resolveLang(code) {
-  if (code && LANGS.some((l) => l.code === code)) return code;
-  return /^(he|iw)/.test(navigator.language || '') ? 'he' : 'fr';
-}
-
 function App() {
   const [state, setState] = useState(null);
   const [fatal, setFatal] = useState(null);
@@ -75,6 +70,7 @@ function App() {
     remember(e, same);
     setEntry(e);
     if (same && !next.highlight && content.current) content.current.scrollTop = 0;
+    return e;
   };
   const replace = (next) => { const e = { ...live.current.entry, route: next }; remember(e, true); setEntry(e); };
   /** New sign-in or sign-out: start again from the first screen, keeping nothing of the previous account. */
@@ -85,6 +81,28 @@ function App() {
     if (live.current.entry.depth > 0) window.history.go(-live.current.entry.depth); // goes back to the first screen of the history
     else remember(HOME, true);
     setEntry(HOME);
+  };
+  /**
+   * Screen of a notification that was touched. The background task may have found something this page doesn't know yet:
+   * the course is shown at once, then what it is about as soon as a sync has brought it.
+   */
+  const openRoute = async ({ open, ...next }, s = live.current.state) => {
+    if (!s?.loggedIn) return;
+    const known = (st) => {
+      if (next.view !== 'course') return true;
+      const c = st.data?.courses.find((x) => x.id === next.courseId);
+      return !!c && (!open || c.announcements.some((x) => x.id === open)) && (!next.highlight || c.sections.some((x) => x.modules.some((m) => m.id === next.highlight)));
+    };
+    const ready = known(s);
+    const { n } = go(ready ? next : { ...next, highlight: undefined }).route;
+    if (!ready) {
+      const r = await attempt(() => api.sync());
+      if (!r) return; // no network…: the error has been shown
+      setState(r.state);
+      if (live.current.entry.route.n !== n || live.current.overlay) return; // the user is already elsewhere
+      if (next.highlight) replace({ ...next, n: uid() });
+    }
+    if (open) ctx.showAnnouncement(next.courseId, open);
   };
   const back = () => {
     const { overlay: open, entry: cur, signedOut } = live.current;
@@ -97,12 +115,12 @@ function App() {
 
   // ---------- Start and events ----------
   const handlers = useRef({});
-  handlers.current = { go, back };
+  handlers.current = { openRoute, back };
   const start = () => {
     setFatal(null);
     api.getState().then((s) => {
       setState(s);
-      if (s.route) handlers.current.go(s.route); // opened by touching a notification
+      if (s.route) handlers.current.openRoute(s.route, s); // opened by touching a notification
     }).catch(setFatal);
   };
   useEffect(() => {
@@ -122,7 +140,7 @@ function App() {
       () => window.removeEventListener('popstate', onPop),
       api.on('state', (s) => { setState(s); if (!s.syncError && !s.syncing) setExpired(null); }),
       api.on('auth:expired', () => { expiredAt.current = performance.now(); setOverlay(null); setExpired('ask'); }),
-      api.on('navigate', (r) => handlers.current.go(r)),
+      api.on('navigate', (r) => handlers.current.openRoute(r)),
       api.on('back', () => handlers.current.back()),
     ];
     return () => offs.forEach((f) => f && f());
@@ -222,6 +240,12 @@ function App() {
       for (const id of [].concat(ids)) { if (on) next.delete(id); else next.add(id); }
       ctx.setSettings({ unfollowed: [...next], unfollowedSite: state.account?.siteUrl });
     },
+    /** What a course may announce: 'all', 'important' (announcements, grades, deadlines) or 'none'. */
+    levelOf: (id) => state.settings.courseLevels?.[id] || 'all',
+    setLevel: (id, level) => {
+      const { [id]: _, ...levels } = state.settings.courseLevels || {};
+      ctx.setSettings({ courseLevels: level === 'all' ? levels : { ...levels, [id]: level }, unfollowedSite: state.account?.siteUrl });
+    },
     signInAgain: () => setExpired('ask'),
 
     sync: () => attempt(async () => {
@@ -282,7 +306,7 @@ function App() {
 
   if (fatal) return html`<${Crash} error=${fatal} onRetry=${start} />`;
   if (!state) return null;
-  setLang(resolveLang(state.settings?.lang));
+  setLang(state.settings.lang);
 
   if (!state.loggedIn || expired === 'ask') {
     return html`

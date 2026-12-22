@@ -49,7 +49,7 @@ self.addEventListener('notificationclick', (e) => {
   const route = e.notification.data && e.notification.data.route;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     const page = list.find((c) => c.url.startsWith(self.registration.scope));
-    if (!page) return self.clients.openWindow('./');
+    if (!page) return self.clients.openWindow(route ? `./#open=${encodeURIComponent(JSON.stringify(route))}` : './');
     if (route) page.postMessage({ type: 'navigate', route });
     return page.focus();
   }));

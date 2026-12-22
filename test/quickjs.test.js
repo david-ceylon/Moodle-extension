@@ -123,6 +123,20 @@ test('QuickJS: complete scenario against the fake Moodle (reminder, news, Hebrew
     const out = await r.dispatch('checkMoodle');
     assert.strictEqual(out.newItems, 1, JSON.stringify(out));
     assert.match(r.notifications[1].title, /חדש|חדשה/);
+    assert.strictEqual(r.notifications[1].channelName, 'קבצים ופעילויות');
+
+    // Quiet hours and daily summary: date calculations and waiting news in the real engine
+    const d = new Date();
+    const now = d.getHours() * 60 + d.getMinutes();
+    const later = (now + 60) % 1440;
+    await r.dispatch('settings', { settings: { digest: { on: true, at: later }, quietHours: { on: true, from: (now + 1430) % 1440, to: later } } });
+    await fetch(origin + '/__publish');
+    assert.strictEqual((await r.dispatch('checkMoodle')).newItems, 1);
+    assert.strictEqual(r.notifications.length, 2, 'waits');
+    await r.dispatch('settings', { settings: { digest: { on: false }, quietHours: { on: false } } });
+    await r.dispatch('checkMoodle');
+    assert.strictEqual(r.notifications.length, 3);
+    assert.strictEqual(JSON.parse(r.notifications[2].actionTypeId).view, 'course');
     r.vm.dispose();
   } finally {
     server.close();

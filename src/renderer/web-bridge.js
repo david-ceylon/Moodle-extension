@@ -19,6 +19,7 @@
 
   const { MoodleClient, isAuthError, findSite, normalizeSiteUrl, safeName, planFiles } = window.MoodleClientLib;
   const Sync = window.MoodleSync;
+  const Notify = window.MoodleNotify;
   const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   // Chrome extension: page of the extension (chrome-extension://…) with access to the chrome.* APIs
   const IS_EXT = !!(window.chrome && chrome.runtime && chrome.runtime.id && location.protocol === 'chrome-extension:');
@@ -27,7 +28,6 @@
   const URL_SCHEME = 'moodlemobile';
   // Moodle only gives "automatic login" to apps that introduce themselves as the Moodle app.
   const NATIVE_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Linux; Android) MoodleMobile Moodle+' };
-  const DEFAULT_SETTINGS = { autoSyncMinutes: 30, notifications: true, theme: 'system', ...Sync.DEFAULT_NOTIFY };
   const DAY = 86400;
   const RUNNER_LABEL = 'fr.moodleplus.check'; // = plugins.BackgroundRunner.label in capacitor.config.json
   // EXACT native names of the plugins (those their official libraries give to registerPlugin).
@@ -35,15 +35,14 @@
   const PLUGIN_RUNNER = 'CapacitorBackgroundRunner';
   const PLUGIN_APP = 'App';
 
-  // Language: the chosen setting, otherwise the browser's (Hebrew) or French
-  const navLang = () => (/^(he|iw)/.test(navigator.language || '') ? 'he' : 'fr');
   const SMALL = {
-    fr: { demoFile: 'Mode démonstration : les fichiers ne sont pas réels.', cancel: 'Annuler', close: 'Fermer', badLink: 'Ce lien de connexion n’est pas valide. Affichez-en un nouveau sur l’ordinateur.', replace: (from, to) => `Remplacer le compte actuel (${from}) par celui de ${to} ?`, testTitle: 'Moodle+ : notifications activées ✓', testBody: 'Vous serez prévenu des nouveautés quand Moodle+ est ouvert.' },
-    en: { demoFile: 'Demo mode: files aren’t real.', cancel: 'Cancel', close: 'Close', badLink: 'This connection link isn’t valid. Show a new one on the computer.', replace: (from, to) => `Replace the current account (${from}) with the one from ${to}?`, testTitle: 'Moodle+: notifications enabled ✓', testBody: 'You’ll be told what’s new while Moodle+ is open.' },
-    he: { demoFile: 'מצב הדגמה: הקבצים אינם אמיתיים.', cancel: 'ביטול', close: 'סגירה', badLink: 'קישור החיבור אינו תקין. הציגו קישור חדש במחשב.', replace: (from, to) => `להחליף את החשבון הנוכחי (${from}) בחשבון של ${to}?`, testTitle: 'Moodle+: ההתראות פעילות ✓', testBody: 'תקבלו התראה על חידושים כש-Moodle+ פתוח.' },
+    fr: { demoFile: 'Mode démonstration : les fichiers ne sont pas réels.', cancel: 'Annuler', close: 'Fermer', badLink: 'Ce lien de connexion n’est pas valide. Affichez-en un nouveau sur l’ordinateur.', replace: (from, to) => `Remplacer le compte actuel (${from}) par celui de ${to} ?` },
+    en: { demoFile: 'Demo mode: files aren’t real.', cancel: 'Cancel', close: 'Close', badLink: 'This connection link isn’t valid. Show a new one on the computer.', replace: (from, to) => `Replace the current account (${from}) with the one from ${to}?` },
+    he: { demoFile: 'מצב הדגמה: הקבצים אינם אמיתיים.', cancel: 'ביטול', close: 'סגירה', badLink: 'קישור החיבור אינו תקין. הציגו קישור חדש במחשב.', replace: (from, to) => `להחליף את החשבון הנוכחי (${from}) בחשבון של ${to}?` },
   };
-  let currentLang = navLang();
+  let currentLang = Notify.defaultLang(navigator.language);
   const say = (k) => (SMALL[currentLang] || SMALL.fr)[k];
+  const onScreen = () => document.visibilityState === 'visible';
   const within = (ms, promise) => Promise.race([promise, new Promise((r) => { setTimeout(r, ms, null); })]);
 
   // ---------- Key/value storage on IndexedDB (see web-core.js) ----------
@@ -60,6 +59,7 @@
   let syncError = null; // message of the last failed sync
   let expiredShown = false; // the "session expired" screen has already been shown
   let timer = null;
+  let pushLater = false; // Android: a sync ended while the app was off screen
 
   function buildClient(acc) {
     if (acc.demo) return window.MoodleDemo.createDemoClient();
@@ -77,10 +77,15 @@
     return acc;
   }
 
+  /** Complete settings from the saved ones, with the language of the device if none was chosen. */
+  function readable(saved) {
+    const s = Notify.completeSettings(saved);
+    currentLang = s.lang || Notify.defaultLang(navigator.language);
+    return { ...s, lang: currentLang };
+  }
+
   async function settings() {
-    const s = { ...DEFAULT_SETTINGS, ...((await db.get('settings')) || {}) };
-    currentLang = s.lang || navLang();
-    return s;
+    return readable(await db.get('settings'));
   }
 
   async function publicState() {
@@ -144,11 +149,14 @@
     const acc = await db.get('account');
     const data = await db.get('data');
     if (!acc || acc.demo || !data) return;
+    const seen = onScreen();
+    pushLater = !seen; // news the user hasn't seen: the background task must still announce them
     await runner('syncState', {
+      seen,
       account: { siteUrl: acc.siteUrl, token: acc.token },
       snapshot: await db.get('snapshot'),
       lastSync: await db.get('lastSync'),
-      settings: { ...(await settings()), lang: currentLang },
+      settings: await settings(),
       deadlines: data.deadlines,
       courses: data.courses.map((c) => ({ id: c.id, tag: c.tag, shortname: c.shortname, fullname: c.fullname })),
     });
@@ -196,8 +204,7 @@
       dormantMaxAge: manual ? 3600 : DAY,
       onProgress: (step, ratio, detail) => { if (c === client) emit('sync:progress', { step, ratio, detail }); },
     });
-    if (!r.first && r.newItems.length) notifyNewItems(r.newItems, r.data).catch(() => {});
-    if (IS_WEB) webReminders(r.data, now).catch(() => {});
+    announce(r).catch(() => {});
     if (IS_EXT) { updateBadge(r.feed); toBackground({ type: 'synced' }); } // the other Moodle+ tabs refresh
     pushStateToRunner();
     return { newItems: r.newItems.length };
@@ -216,7 +223,7 @@
     if (IS_EXT) return; // the background task checks regularly, tab open or not
     const minutes = (await settings()).autoSyncMinutes;
     clearInterval(timer);
-    if (minutes && account) timer = setInterval(autoSync, minutes * 60000);
+    if (minutes && account) timer = setInterval(() => { if (!IS_NATIVE || onScreen()) autoSync(); }, minutes * 60000); // Android off screen: its background task checks
   }
 
   // ---------- Notifications ----------
@@ -228,37 +235,25 @@
   }
   const canNotify = () => IS_EXT || webNotifications() === 'granted';
 
-  /** Shows a notification: chrome.notifications (extension), otherwise a browser notification. `route`: screen opened when it is touched. */
-  async function showNotif(n, route) {
+  /** Shows notifications: by the background task (extension), otherwise as browser notifications. */
+  async function showNotifications(list) {
+    if (!list.length) return;
+    if (IS_EXT) { await toBackground({ type: 'notify', list }); return; }
     try {
-      if (IS_EXT) {
-        chrome.notifications.create('mp-' + (n.key || Date.now()), { type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon-128.png'), title: n.title, message: n.largeBody || n.body || '', priority: 1 });
-        return;
-      }
       const reg = await navigator.serviceWorker?.getRegistration();
-      if (reg) await reg.showNotification(n.title, { body: n.largeBody || n.body, icon: 'icon-192.png', tag: n.key, data: { route } });
-      else new Notification(n.title, { body: n.largeBody || n.body });
+      for (const n of list) {
+        const options = { body: n.largeBody || n.body, icon: 'icon-192.png', tag: n.key, data: { route: n.route } };
+        if (reg) await reg.showNotification(n.title, options);
+        else new Notification(n.title, options);
+      }
     } catch { /* notifications unavailable */ }
   }
 
-  async function notifyNewItems(items, data) {
-    const s = await settings();
-    if (IS_NATIVE || !s.notifications || !canNotify()) return;
-    const wanted = Sync.filterForNotification(items, s);
-    Sync.buildNotifications(wanted, data, 3, currentLang).forEach((n, i) => showNotif({ key: `new:${Date.now()}:${i}`, ...n }, { view: 'feed' }));
-  }
-
-  // Web app (iPhone…): deadline reminders while it is open (a website cannot run in the background)
-  async function webReminders(data, now) {
-    const s = await settings();
-    if (!s.notifications || !s.notifyReminders || !canNotify()) return;
-    let due = [];
-    await db.update(['sentReminders'], (cur) => {
-      const r = Sync.dueReminders(Sync.followed(data.deadlines, s), cur.sentReminders || {}, now, data, currentLang);
-      due = r.reminders;
-      return { sentReminders: r.sent };
-    });
-    due.forEach((n) => showNotif(n, { view: 'deadlines' }));
+  /** News and reminders after a sync (Android: its background task takes care of them). */
+  async function announce(r) {
+    if (IS_NATIVE || !canNotify()) return;
+    const { notifications } = await window.MoodleWebCore.announce({ db, items: r.first ? [] : r.newItems, data: r.data, settings: await settings(), seen: onScreen() });
+    await showNotifications(notifications);
   }
 
   // ---------- Account: sign-in, pairing, demo, sign-out ----------
@@ -283,7 +278,7 @@
       if (!keep && fromLink && !confirm(say('replace')(user.fullname, Sync.oneLine(info.fullname)))) return false;
     }
     if (keep) await db.set('account', acc);
-    else await db.reset([], { account: acc, settings: Sync.settingsForSite(await db.get('settings'), acc.siteUrl) });
+    else await db.reset([], { account: acc, settings: Notify.settingsForSite(await db.get('settings'), acc.siteUrl) });
     account = acc;
     client = next;
     syncError = null;
@@ -375,7 +370,7 @@
 
   async function updateBadge(feed) {
     if (!IS_EXT) return;
-    const n = Sync.followed(feed, await settings()).filter((i) => !i.read).length;
+    const n = Notify.followed(feed, await settings()).filter((i) => !i.read).length;
     try {
       chrome.action.setBadgeBackgroundColor({ color: '#5b5bf0' });
       chrome.action.setBadgeText({ text: n ? (n > 99 ? '99+' : String(n)) : '' });
@@ -562,11 +557,31 @@
 
   // ---------- Start ----------
 
+  /** The news waiting for the end of the quiet hours or for the daily summary are on screen: no notification for them later. */
+  const newsSeen = () => db.del('heldNews').catch(() => {});
+
+  /** Opens the screen of a notification that was touched: right away, or as soon as the interface has started. */
+  let uiReady = false;
+  let pendingRoute = null;
+  function openRoute(text) {
+    const route = Notify.decodeRoute(text);
+    if (!route) return;
+    if (!uiReady) { pendingRoute = route; return; }
+    emit('navigate', route);
+    syncIfStale(60).catch(() => {}); // the background task may know more than this page
+  }
+
   const ready = (async () => {
+    if (IS_WEB && location.hash.startsWith('#open=')) { // started by touching a notification (see sw.js)
+      const text = new URLSearchParams(location.hash.slice(1)).get('open');
+      history.replaceState(null, '', location.pathname + location.search);
+      openRoute(text);
+    }
     const paired = await consumePairingLink();
     await loadAccount();
     await scheduleAutoSync();
     if (!account) return;
+    if (!IS_NATIVE && onScreen()) newsSeen();
     if (paired) autoSync(); // right away: the screen shows the progress
     else setTimeout(() => syncIfStale(60).catch(() => {}), 500);
     if ((await settings()).notifications) askNotificationPermission();
@@ -580,12 +595,16 @@
 
   // Sync again when coming back to the app (phone out of the pocket, tab shown again)
   const onReturn = () => syncIfStale(5 * 60).catch(() => {});
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onReturn(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!onScreen()) return;
+    onReturn();
+    if (pushLater) pushStateToRunner(); else if (!IS_NATIVE) newsSeen();
+  });
 
   if (IS_WEB && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
     // Notification touched: show the matching screen
-    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'navigate' && e.data.route) emit('navigate', e.data.route); });
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'navigate') openRoute(JSON.stringify(e.data.route)); });
   }
 
   if (IS_EXT) {
@@ -604,6 +623,14 @@
       AppPlugin.addListener('backButton', () => emit('back'));
       AppPlugin.addListener('resume', onReturn);
     }
+    // Notification touched, even when that is what started the app (the plugin keeps the event until someone listens)
+    const BR = nativePlugin(PLUGIN_RUNNER);
+    if (BR && BR.addListener) BR.addListener('backgroundRunnerNotificationReceived', (e) => {
+      // Android gives the same event again when it restarts an app it had stopped: a notification is only opened once
+      if (!e || localStorage.getItem('touched') === String(e.notificationId)) return;
+      localStorage.setItem('touched', String(e.notificationId));
+      openRoute(e.actionTypeId);
+    });
   }
 
   const updateFeed = async (fn) => {
@@ -619,9 +646,13 @@
     canLogin: IS_NATIVE || IS_EXT,
     getState: async () => {
       await ready;
-      let route = null; // screen asked for by touching a notification (extension)
+      let route = null; // screen asked for by touching a notification
       if (IS_EXT) await db.update(['route'], (cur) => { route = cur.route || null; return { route: undefined }; });
-      return { ...(await publicState()), route };
+      const state = await publicState();
+      route = route || pendingRoute;
+      pendingRoute = null;
+      uiReady = true;
+      return { ...state, route };
     },
 
     checkSite: async (input) => {
@@ -736,9 +767,8 @@
     phonePairing: async () => null,
 
     setSettings: async (patch) => {
-      const { settings: saved } = await db.update(['settings'], (cur) => ({ settings: { ...(cur.settings || {}), ...patch } }));
-      const s = { ...DEFAULT_SETTINGS, ...saved };
-      currentLang = s.lang || navLang();
+      const { settings: saved } = await db.update(['settings'], (cur) => ({ settings: Notify.changeSettings(cur.settings, patch) }));
+      const s = readable(saved);
       if ('autoSyncMinutes' in patch) {
         await scheduleAutoSync();
         if (IS_EXT) toBackground({ type: 'schedule' });
@@ -746,7 +776,7 @@
       if ('unfollowed' in patch) updateBadge(await db.get('feed'));
       if (IS_NATIVE) {
         if (patch.notifications) await askNotificationPermission();
-        await runner('settings', { settings: { ...s, lang: currentLang } });
+        await runner('settings', { settings: s });
       }
       return s;
     },
@@ -759,7 +789,7 @@
       if (IS_EXT) return toBackground({ type: 'test' });
       if (IS_WEB) {
         if (!canNotify()) throw new Error('[notifDenied] Notifications are not allowed.');
-        return showNotif({ key: 'test', title: say('testTitle'), body: say('testBody') });
+        return showNotifications([Notify.notice('testOpen', currentLang)]);
       }
       const perm = await askNotificationPermission();
       if (!perm) throw new Error('[background] could not ask for permission');

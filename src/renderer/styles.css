@@ -71,7 +71,7 @@ a { color: var(--accent-text); }
 .wrap { flex-wrap: wrap; }
 .clickable { cursor: pointer; }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } /* deux lignes au plus */
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } /* two lines at most */
 svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .icon.sm { width: 15px; height: 15px; }
 .icon.lg { width: 22px; height: 22px; }
@@ -257,6 +257,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .progress > div { height: 100%; background: var(--c, var(--accent)); border-radius: 99px; }
 
 .course-hero { border-radius: 18px; padding: 26px 28px; color: white; position: relative; overflow: hidden; margin-bottom: 18px; }
+.course-hero > .row { flex-wrap: wrap; }
 .course-hero h2 { margin: 8px 0 4px; font-size: 26px; letter-spacing: -.02em; position: relative; }
 .course-hero .hero-meta { display: flex; gap: 4px 18px; flex-wrap: wrap; position: relative; opacity: .92; font-size: 13px; }
 .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--border); margin-bottom: 18px; overflow: auto hidden; scrollbar-width: none; }
@@ -395,7 +396,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .mobile-only { display: inline-flex; }
   .topbar { padding: calc(10px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 14px 10px; gap: 8px; }
   .topbar h1 { font-size: 17px; }
-  .input, .palette-input input { font-size: 16px; } /* en dessous, l'iPhone zoome quand on touche le champ */
+  .input, .palette-input input { font-size: 16px; } /* below that, the iPhone zooms in when the field is touched */
   .search-btn { width: auto; margin-inline-start: auto; padding: 8px 10px; }
   .search-btn .search-label, .search-btn kbd, .sync-label { display: none; }
   .content { padding: 16px 14px calc(90px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
@@ -438,7 +439,6 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .course-grid { grid-template-columns: 1fr; }
   .course-hero { padding: 18px; border-radius: 14px; }
   .course-hero h2 { font-size: 21px; }
-  .course-hero > .row { flex-wrap: wrap; }
   .tab { padding: 10px; }
   .module, .module-text { padding: 12px; }
   .section-summary, [dir="rtl"] .section-summary { padding: 0 12px 12px; }
@@ -468,12 +468,19 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
 .nav-item.off, .course-card.off { opacity: .55; }
 .follow-list { margin-top: 6px; }
 .follow-list .notify-option { padding-inline-end: 2px; }
+.follow-row .input.level { margin: -6px 0 6px; margin-inline-start: 14px; padding: 3px 4px; border-color: transparent; background: none; color: var(--text-3); font-size: 13px; }
+.follow-row .input.level.set { color: var(--accent); font-weight: 600; }
+.input.level.on-cover { background: rgba(255, 255, 255, .92); color: #1a1040; color-scheme: light; border: 0; padding: 6px 8px; font-size: 13px; }
 .btn.on-cover.follow-btn:not(.on) { background: rgba(255, 255, 255, .22); color: white; }
 
 /* ---------- Choice of notifications ---------- */
 .notify-options { padding: 4px 0 14px; border-bottom: 1px solid var(--border); margin-top: -6px; }
-.notify-option { display: flex; align-items: center; gap: 10px; padding: 7px 0 7px 4px; color: var(--text-2); cursor: pointer; }
+.notify-option { display: flex; align-items: center; gap: 10px; padding: 7px 0; padding-inline-start: 4px; color: var(--text-2); cursor: pointer; }
 .notify-option .switch { transform: scale(.85); }
+.notify-hint { display: block; }
+.notify-details { padding-inline-start: 30px; padding-bottom: 8px; color: var(--text-2); }
+.notify-details .notify-option { padding-block: 2px; padding-inline-start: 0; }
+.input.time { width: auto; flex: none; padding: 6px 10px; }
 
 /* ---------- Languages ---------- */
 .lang-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--bg-elev); }

@@ -2,7 +2,7 @@
 import { html, useState } from '../preact.js';
 import { t } from '../i18n.js';
 import { courseName, normalize } from '../format.js';
-import { Overlay, CloseButton, Switch } from '../components.js';
+import { Overlay, CloseButton, Switch, LevelSelect } from '../components.js';
 
 /** Followed courses: the others give no notification, no reminder and nothing in the feed. */
 export function FollowModal({ ctx, onClose }) {
@@ -25,10 +25,13 @@ export function FollowModal({ ctx, onClose }) {
         <div class="faint small">${t('follow.count', ctx.courses.filter((c) => ctx.follows(c.id)).length, ctx.courses.length)}</div>
         <div class="follow-list">
           ${list.map((c) => html`
-            <label key=${c.id} class="notify-option">
-              <span class="dot" style=${{ background: ctx.color(c.id) }}></span><span class="grow clamp" dir="auto" title=${c.fullname}>${courseName(c)}</span>
-              <${Switch} on=${ctx.follows(c.id)} label=${courseName(c)} onChange=${(on) => ctx.setFollow(c.id, on)} />
-            </label>`)}
+            <div key=${c.id} class="follow-row">
+              <label class="notify-option">
+                <span class="dot" style=${{ background: ctx.color(c.id) }}></span><span class="grow clamp" dir="auto" title=${c.fullname}>${courseName(c)}</span>
+                <${Switch} on=${ctx.follows(c.id)} label=${courseName(c)} onChange=${(on) => ctx.setFollow(c.id, on)} />
+              </label>
+              ${ctx.follows(c.id) && html`<${LevelSelect} courseId=${c.id} ctx=${ctx} cls="small" />`}
+            </div>`)}
         </div>
       </div>
     <//>`;

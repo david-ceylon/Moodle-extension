@@ -11,4 +11,5 @@ export const CAN_BULK = IS_DESKTOP || IS_EXT; // "Download all": computer and Ch
 export const ANDROID_APK_URL = 'https://github.com/david-ceylon/Moodle-extension/releases/download/android/Moodle-Plus.apk';
 export const DEFAULT_SITE = 'moodle.jct.ac.il';
 export const DAY = 86400;
+export const REMINDER_HOURS = [168, 72, 24, 2]; // = REMINDER_HOURS in src/main/notify.js
 document.documentElement.dataset.os = api.os || ''; // macOS: the window buttons sit on top of the interface

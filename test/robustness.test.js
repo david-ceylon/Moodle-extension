@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { MoodleClient, MoodleError, normalizeSiteUrl, findSite, stripToken, isAuthError, isTransientError } = require('../src/main/moodle-client');
 const S = require('../src/main/sync');
+const N = require('../src/main/notify');
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -459,48 +460,6 @@ test('subsections (Moodle 4.5): shown under their section, not at the end', asyn
 });
 
 // ---------------------------------------------------------------------------
-// Notifications and reminders
-// ---------------------------------------------------------------------------
-
-test('reminders: 24 h then 2 h, only once, and again if the deadline is postponed', () => {
-  const d = { id: 1, name: 'TP', time: NOW + 20 * HOUR, actionable: true, courseName: 'Algo' };
-  const run = (list, sent, now) => S.dueReminders(list, sent, now, null, 'fr');
-  let r = run([d], {}, NOW);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:24']);
-  r = run([d], r.sent, NOW + HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([], r.sent, NOW + 2 * HOUR); // empty list because of a failure: don't forget
-  r = run([d], r.sent, NOW + 3 * HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([d], r.sent, NOW + 18.5 * HOUR);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:2']);
-  const moved = { ...d, time: NOW + 5 * DAY };
-  r = run([moved], r.sent, NOW + 19 * HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([moved], r.sent, NOW + 5 * DAY - 10 * HOUR);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:24'], 'new date → new reminder');
-  assert.deepStrictEqual(run([{ ...d, actionable: false }], {}, NOW).reminders, []);
-});
-
-test('notifications: short course name, short text that can be understood on its own', () => {
-  const data = { courses: S.nameCourses([{ id: 1, fullname: '123456.7.8901 - Algèbre', shortname: '123456.7.8901 - Algèbre - Semestre A' }]) };
-  const items = [
-    { type: 'grade', courseId: 1, title: 'TP 1', grade: 'A', max: null },
-    { type: 'updated_files', courseId: 1, title: 'TD', files: [{ name: 'a.pdf' }, { name: 'b.pdf' }] },
-  ];
-  assert.deepStrictEqual(S.buildNotifications([items[0]], data, 4, 'fr'), [{ courseId: 1, title: 'Nouvelle note · Algèbre', body: 'TP 1 : A' }]);
-  assert.strictEqual(S.buildNotifications([items[1]], data, 4, 'fr')[0].title, '2 fichiers mis à jour · Algèbre');
-  const grouped = S.buildNotifications(items, data, 4, 'fr')[0];
-  assert.strictEqual(grouped.title, '2 nouveautés · Algèbre'); // the sentence first: a course in Hebrew would put the words out of order
-  assert.ok(grouped.body.includes('TP 1') && grouped.body.includes('TD'));
-  // Too many courses at once: the last ones are grouped
-  const five = [1, 2, 3, 4, 5];
-  const many = S.buildNotifications(five.map((id) => ({ type: 'grade', courseId: id, title: 'Quiz', grade: '85', max: 100 })), { courses: five.map((id) => ({ id, shortname: `C${id}` })) }, 4, 'fr');
-  assert.strictEqual(many[0].body, 'Quiz : 85/100');
-  assert.deepStrictEqual([many.length, many[3]], [4, { courseId: 0, title: 'Et 2 autres cours mis à jour', body: 'C4 · C5' }]);
-});
-
-// ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
 
@@ -588,7 +547,7 @@ test('teacher feedback without a grade: shown and reported, then the grade when 
   m.grades[1][0] = item(1, { feedback: '<p>Bon début,<br>à compléter.</p>', gradedategraded: NOW + HOUR });
   let r = await sync(m, store, NOW + 2 * HOUR);
   assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.title, i.grade, i.text]), [['grade', 'Devoir 1', '', 'Bon début,\nà compléter.']]);
-  assert.deepStrictEqual(S.buildNotifications(r.newItems, store.data).map((n) => [n.title, n.body]), [['Nouveau commentaire · INF1', 'Devoir 1 : Bon début, à compléter.']]);
+  assert.deepStrictEqual(N.buildNotifications(r.newItems, store.data).map((n) => [n.title, n.body]), [['Nouveau commentaire · INF1', 'Devoir 1 : Bon début, à compléter.']]);
 
   // The grade is recalculated by Moodle ("Error" in the meantime), then arrives
   Object.assign(m.grades[1][0], { gradeneedsupdate: 1, gradeformatted: 'Erreur' });
@@ -638,7 +597,7 @@ test('notification already read on the Moodle site: in the feed, but read and wi
   m.notifications = [{ id: 2, subject: 'Lue', timecreated: NOW + HOUR, read: true }, { id: 1, subject: 'Pas lue', timecreated: NOW + HOUR, read: false }];
   const r = await sync(m, store, NOW + 2 * HOUR);
   assert.deepStrictEqual(r.newItems.map((i) => [i.title, i.read]), [['Lue', true], ['Pas lue', false]]);
-  assert.deepStrictEqual(S.filterForNotification(r.newItems).map((i) => i.title), ['Pas lue']);
+  assert.deepStrictEqual(N.filterForNotification(r.newItems).map((i) => i.title), ['Pas lue']);
 });
 
 test('pinned announcement, older than the others: a forgotten announcement doesn’t come up as new', async () => {
@@ -710,17 +669,4 @@ test('demo: published content stays new after a restart', async () => {
   await new Promise((r) => { setTimeout(r, 5); });
   const again = await once();
   assert.ok(again.newItems.some((i) => i.type === 'new_module' || i.type === 'new_files'));
-});
-
-test('unfollowed courses: neither notification nor reminder, and the choice doesn’t carry over to another Moodle', () => {
-  const items = [{ courseId: 1, type: 'announcement', title: 'A' }, { courseId: 2, type: 'grade', title: 'B' }, { type: 'notification', title: 'No course' }];
-  assert.deepStrictEqual(S.filterForNotification(items, { unfollowed: [2] }).map((i) => i.title), ['A', 'No course']);
-  assert.deepStrictEqual(S.filterForNotification(items).map((i) => i.title), ['A', 'B', 'No course'], 'everything is followed by default');
-  const deadlines = [{ id: 7, courseId: 2, name: 'Devoir', time: NOW + 3600 }];
-  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [2] }), {}, NOW).reminders.length, 0);
-  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [3] }), {}, NOW).reminders.length, 1);
-  const saved = { theme: 'dark', unfollowed: [2], unfollowedSite: 'https://a.test' };
-  assert.deepStrictEqual(S.settingsForSite(saved, 'https://a.test'), saved);
-  assert.deepStrictEqual(S.settingsForSite(saved, 'https://b.test'), { theme: 'dark' });
-  assert.deepStrictEqual(S.settingsForSite(undefined, 'https://b.test'), {});
 });

@@ -6,7 +6,7 @@ import { CAN_BULK, DAY } from '../env.js';
 import { Icon } from '../icons.js';
 import { modInfo } from '../catalog.js';
 import { press, useKept, cover, sum } from '../tools.js';
-import { Meta, RichText, FileList, EmptyPart } from '../components.js';
+import { Meta, RichText, FileList, EmptyPart, LevelSelect } from '../components.js';
 import { DeadlineCard } from './deadlines.js';
 import { collectFiles, searchFiles, FilesTable } from './files.js';
 import { GradesList } from './grades.js';
@@ -114,6 +114,7 @@ export function CourseView({ course, ctx, state, route, counts }) {
           ${code && html`<span class="course-code">${code}</span>`}
           <span class="grow"></span>
           <button class=${'btn sm on-cover follow-btn' + (ctx.follows(course.id) ? ' on' : '')} aria-pressed=${ctx.follows(course.id)} title=${t('follow.text')} onClick=${() => ctx.setFollow(course.id, !ctx.follows(course.id))}><${Icon} name=${ctx.follows(course.id) ? 'check' : 'bell'} cls="sm" /> ${t(ctx.follows(course.id) ? 'follow.on' : 'follow.follow')}</button>
+          ${ctx.follows(course.id) && html`<${LevelSelect} courseId=${course.id} ctx=${ctx} cls="on-cover" />`}
           <button class="btn sm on-cover" onClick=${() => ctx.openInMoodle(`${state.data.site.url}/course/view.php?id=${course.id}`)}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>
         </div>
         <h2 dir="auto">${courseName(course)}</h2>

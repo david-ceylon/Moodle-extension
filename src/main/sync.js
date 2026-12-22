@@ -755,8 +755,15 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
   return snap;
 }
 
+/** Stable number (32 bits) made from a text. */
+function stableId(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  return Math.abs(h) % 2000000000 + 1;
+}
+
 /** Same content → same id, wherever (page, background task) and whenever it is detected. */
-const fingerprint = (files) => notificationId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
+const fingerprint = (files) => stableId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
 
 /**
  * Compares the new data with the previous snapshot and returns the new feed items.
@@ -878,198 +885,10 @@ function applySync(data, before, now = Math.floor(Date.now() / 1000)) {
   return { data, snapshot: buildSnapshot(data, prevSnap, now), feed: mergeFeed(feed, newItems), lastSync: now, newItems, first: !prevSnap, otherUser };
 }
 
-// ---------------------------------------------------------------------------
-// Notifications et rappels (utilisés par l'ordinateur, la web-app et la tâche
-// d'arrière-plan Android). Volontairement sans Intl ni URL : le moteur JavaScript
-// d'arrière-plan d'Android (QuickJS) ne les fournit pas forcément.
-// ---------------------------------------------------------------------------
-
-const DEFAULT_NOTIFY = { notifyContent: true, notifyAnnouncements: true, notifyGrades: true, notifyReminders: true };
-
-// Textes des notifications (français, anglais, hébreu)
-const NT = {
-  fr: {
-    days: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
-    months: ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
-    today: (h) => `aujourd’hui à ${h}`, tomorrow: (h) => `demain à ${h}`, date: (day, d, m, h) => `${day} ${d} ${m} à ${h}`,
-    hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
-    newFolder: 'Nouveau dossier', newFile: 'Nouveau fichier', newActivity: 'Nouvelle activité',
-    newFiles: (n) => (n > 1 ? `${n} nouveaux fichiers` : 'Nouveau fichier'), updated: (n) => (n > 1 ? `${n} fichiers mis à jour` : 'Fichier mis à jour'),
-    announcement: 'Annonce', grade: 'Nouvelle note', feedback: 'Nouveau commentaire', many: (c, n) => `${n} nouveautés · ${c}`, others: (n) => `Et ${n} autres cours mis à jour`,
-    due: (left, when, course) => `À rendre dans ${left} (${when})${course ? ' · ' + course : ''}`,
-  },
-  en: {
-    days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
-    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
-    today: (h) => `today at ${h}`, tomorrow: (h) => `tomorrow at ${h}`, date: (day, d, m, h) => `${day} ${d} ${m} at ${h}`,
-    hours: (h, m) => `${h} h${m ? ' ' + m : ''}`, minutes: (m) => `${m} min`,
-    newFolder: 'New folder', newFile: 'New file', newActivity: 'New activity',
-    newFiles: (n) => (n > 1 ? `${n} new files` : 'New file'), updated: (n) => (n > 1 ? `${n} files updated` : 'File updated'),
-    announcement: 'Announcement', grade: 'New grade', feedback: 'New feedback', many: (c, n) => `${n} updates · ${c}`, others: (n) => `And ${n} more courses updated`,
-    due: (left, when, course) => `Due in ${left} (${when})${course ? ' · ' + course : ''}`,
-  },
-  he: {
-    days: ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'],
-    months: ['בינו׳', 'בפבר׳', 'במרץ', 'באפר׳', 'במאי', 'ביוני', 'ביולי', 'באוג׳', 'בספט׳', 'באוק׳', 'בנוב׳', 'בדצמ׳'],
-    today: (h) => `היום ב-${h}`, tomorrow: (h) => `מחר ב-${h}`, date: (day, d, m, h) => `${day}, ${d} ${m} ב-${h}`,
-    hours: (h, m) => (m ? `${h}:${m} שע׳` : `${h} שע׳`), minutes: (m) => `${m} דק׳`,
-    newFolder: 'תיקייה חדשה', newFile: 'קובץ חדש', newActivity: 'פעילות חדשה',
-    newFiles: (n) => (n > 1 ? `${n} קבצים חדשים` : 'קובץ חדש'), updated: (n) => (n > 1 ? `${n} קבצים עודכנו` : 'קובץ עודכן'),
-    announcement: 'הודעה', grade: 'ציון חדש', feedback: 'משוב חדש', many: (c, n) => `${n} עדכונים · ${c}`, others: (n) => `ועוד ${n} קורסים עודכנו`,
-    due: (left, when, course) => `להגשה בעוד ${left} (${when})${course ? ' · ' + course : ''}`,
-  },
-};
-const tx = (lang) => NT[lang] || NT.fr;
-
-/**
- * Nouveautés ou échéances des cours suivis (celles sans cours sont gardées). On enregistre les cours NON suivis :
- * un cours qui vient de s'ouvrir est donc suivi sans rien faire.
- */
-function followed(items, settings) {
-  const off = new Set((settings && settings.unfollowed) || []);
-  return (items || []).filter((i) => !off.has(i.courseId));
-}
-
-/** Réglages à garder en se connectant à `siteUrl` : les numéros de cours d'un autre Moodle y désigneraient d'autres cours. */
-function settingsForSite(settings, siteUrl) {
-  const { unfollowed, unfollowedSite, ...rest } = settings || {};
-  return unfollowedSite === siteUrl ? { ...rest, unfollowed, unfollowedSite } : rest;
-}
-
-/** Garde uniquement les nouveautés dont l'utilisateur veut être prévenu. */
-function filterForNotification(items, settings) {
-  const s = { ...DEFAULT_NOTIFY, ...(settings || {}) };
-  return followed(items, s).filter((i) => {
-    if (i.read) return false; // notification déjà lue sur le site de Moodle
-    if (i.type === 'announcement') return s.notifyAnnouncements;
-    if (i.type === 'grade') return s.notifyGrades;
-    return s.notifyContent; // fichiers, dossiers, activités, notifications Moodle
-  });
-}
-
-function describeItem(i, lang) {
-  const T = tx(lang);
-  const files = i.files || [];
-  const names = files.slice(0, 3).map((f) => f.name).join(', ') + (files.length > 3 ? '…' : '');
-  const text = i.title + (i.text ? ` : ${cut(i.text.replace(/\s+/g, ' '), 140)}` : '');
-  switch (i.type) {
-    case 'new_module': return { label: i.modname === 'folder' ? T.newFolder : i.modname === 'resource' ? T.newFile : T.newActivity, text: i.title + (names && i.modname === 'folder' ? ` (${names})` : '') };
-    case 'new_files': return { label: T.newFiles(files.length), text: `${names} — ${i.title}` };
-    case 'updated_files': return { label: T.updated(files.length), text: `${names} — ${i.title}` };
-    case 'announcement': return { label: T.announcement, text, short: true };
-    case 'grade': return i.grade ? { label: T.grade, text: `${i.title} : ${i.grade}${i.max ? '/' + Number(i.max) : ''}`, short: true } : { label: T.feedback, text, short: true };
-    default: return { label: 'Moodle', text: i.title };
-  }
-}
-
-/** Nom court d'un cours pour une notification ('' si le cours est inconnu). */
-function courseTag(data, courseId) {
-  const c = courseId && ((data && data.courses) || []).find((x) => x.id === courseId);
-  return c ? c.tag || c.shortname || c.fullname : '';
-}
-
-/** Regroupe les nouveautés par cours : une notification par cours (au plus `max`), plus un résumé si besoin. */
-// Une notification suit le sens de lecture de son premier mot : le nom du cours, souvent en hébreu, vient donc après la phrase
-// (« 3 nouveautés · Cours » : dans l'autre sens, on lirait « nouveautés 3 »). De même, « 85/100 » s'écrit sans espaces.
-function buildNotifications(items, data, max = 4, lang = 'fr') {
-  const T = tx(lang);
-  const groups = new Map();
-  for (const i of items) {
-    const k = i.courseId || 0;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(i);
-  }
-  const out = [];
-  const names = [];
-  for (const [courseId, list] of groups) {
-    const name = courseTag(data, courseId) || 'Moodle';
-    names.push(name);
-    if (list.length === 1) {
-      const d = describeItem(list[0], lang);
-      out.push({ courseId, title: `${d.label} · ${name}`, body: d.text });
-    } else {
-      const descs = list.map((i) => describeItem(i, lang));
-      const lines = descs.map((d) => `• ${d.label} : ${d.text}`);
-      const short = list.map((i, k) => (descs[k].short ? `${descs[k].label} : ${i.title}` : i.title));
-      out.push({ courseId, title: T.many(name, list.length), body: short.slice(0, 4).join(' · '), largeBody: lines.slice(0, 8).join('\n') });
-    }
-  }
-  if (out.length > max) {
-    const rest = names.slice(max - 1);
-    out.splice(max - 1, rest.length, { courseId: 0, title: T.others(rest.length), body: rest.join(' · ') });
-  }
-  return out;
-}
-
-function pad2(n) { return (n < 10 ? '0' : '') + n; }
-
-/** « aujourd'hui à 12:12 », « demain à 9:00 », « mercredi 25 nov. à 12:12 » (heure locale). */
-function formatDue(ts, now = Math.floor(Date.now() / 1000), lang = 'fr') {
-  const T = tx(lang);
-  const d = new Date(ts * 1000);
-  const dayStart = (t) => { const x = new Date(t * 1000); x.setHours(0, 0, 0, 0); return x.getTime(); };
-  const diffDays = Math.round((dayStart(ts) - dayStart(now)) / 86400000);
-  const hour = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  if (diffDays === 0) return T.today(hour);
-  if (diffDays === 1) return T.tomorrow(hour);
-  return T.date(T.days[d.getDay()], d.getDate(), T.months[d.getMonth()], hour);
-}
-
-function formatLeft(seconds, lang) {
-  const T = tx(lang);
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (h >= 1) return T.hours(h, m && h < 10 ? pad2(m) : '');
-  return T.minutes(Math.max(1, m));
-}
-
-/**
- * Rappels d'échéances : un rappel quand il reste moins de 24 h, un autre quand il reste moins de 2 h.
- * Pensé pour être appelé régulièrement (toutes les 15-30 min) : on envoie le rappel dès qu'on entre
- * dans la fenêtre, et `sent` mémorise l'heure d'envoi. Un devoir déjà rendu disparaît de la liste des
- * échéances Moodle, donc il ne déclenche plus de rappel. Une échéance repoussée a droit à un nouveau rappel.
- * @returns {{ reminders: Array<{key,title,body}>, sent: object }}
- */
-function dueReminders(deadlines, sent, now, data, lang = 'fr') {
-  const T = tx(lang);
-  const out = [];
-  const next = {};
-  // On garde les envois récents même si l'échéance n'est pas dans la liste (panne passagère, devoir rendu puis repris…)
-  for (const [key, time] of Object.entries(sent || {})) if (time > now - 3 * DAY) next[key] = time;
-  for (const d of deadlines || []) {
-    if (d.actionable === false) continue;
-    const left = d.time - now;
-    if (left <= 0) continue;
-    const k24 = `${d.id}:24`;
-    const k2 = `${d.id}:2`;
-    if (d.time - next[k24] > DAY) delete next[k24];
-    if (d.time - next[k2] > 2 * 3600) delete next[k2];
-    let which = null;
-    if (left <= 2 * 3600 && !next[k2]) which = '2';
-    else if (left <= DAY && !next[k24] && !next[k2]) which = '24';
-    if (!which) continue;
-    next[k24] = now;
-    if (which === '2') next[k2] = now;
-    out.push({
-      key: which === '2' ? k2 : k24,
-      title: `⏰ ${d.name}`,
-      body: T.due(formatLeft(left, lang), formatDue(d.time, now, lang), courseTag(data, d.courseId) || d.courseName || ''),
-    });
-  }
-  return { reminders: out, sent: next };
-}
-
-/** Identifiant numérique stable (32 bits) pour une notification Android. */
-function notificationId(str) {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
-  return Math.abs(h) % 2000000000 + 1;
-}
-
 const MoodleSync = {
   fetchEverything, buildSnapshot, diff, mergeFeed, applySync, mapLimit, isDormant,
   stripHtml, oneLine, decodeEntities, extractLinks, cut, nameCourses,
-  followed, settingsForSite, filterForNotification, buildNotifications, dueReminders, formatDue, notificationId, DEFAULT_NOTIFY,
+  stableId,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = MoodleSync;
 else globalThis.MoodleSync = MoodleSync;

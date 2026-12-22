@@ -2,7 +2,8 @@
 /**
  * Common core of the web app, the Android app and the Chrome extension (page AND background task):
  *  - key/value storage on IndexedDB (same database everywhere: 'moodle-plus');
- *  - one complete sync: fetch Moodle → detect what is new → save.
+ *  - one complete sync: fetch Moodle → detect what is new → save;
+ *  - choice of the notifications to show, with those that wait.
  * "Classic" script (not a module): usable by a page and by a service worker (importScripts).
  */
 (function () {
@@ -116,12 +117,29 @@
       }
       result = S.applySync(data, cur, now);
       const saved = { data, snapshot: result.snapshot, feed: result.feed, lastSync: now, expiredNotified: false };
-      if (result.otherUser) saved.sentReminders = {};
+      if (result.otherUser) Object.assign(saved, { sentReminders: undefined, heldNews: undefined });
       return saved;
     });
     if (!result) throw Object.assign(new Error('[cancelled] Account changed during the sync'), { code: 'cancelled' });
     return result;
   }
 
-  globalThis.MoodleWebCore = { openKV, syncOnce };
+  /**
+   * Notifications to show now: news (`items`, plus those that were waiting) and deadline reminders.
+   * To be called at each check, even without news. `seen`: the page is on screen, with these news in it: nothing is kept for later.
+   */
+  async function announce({ db, items, data, settings, seen = false, now = Math.floor(Date.now() / 1000) }) {
+    const N = globalThis.MoodleNotify;
+    const common = { settings, data, now, lang: settings.lang };
+    let news;
+    let due;
+    await db.update(['heldNews', 'sentReminders'], (cur) => {
+      news = N.planNews({ ...common, items, held: cur.heldNews });
+      due = N.planReminders({ ...common, deadlines: data && data.deadlines, sent: cur.sentReminders });
+      return { heldNews: seen ? undefined : news.held, sentReminders: due.sent };
+    });
+    return { notifications: [...news.notifications, ...due.reminders], newItems: news.count, reminders: due.reminders.length };
+  }
+
+  globalThis.MoodleWebCore = { openKV, syncOnce, announce };
 })();

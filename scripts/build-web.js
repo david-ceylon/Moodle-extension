@@ -29,7 +29,7 @@ const read = (from) => fs.readFileSync(path.join(root, from), 'utf8');
 const copyModule = (from, to) => write(to, read(from).replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js').replace(/ from '(\.\.?\/[^'?]+)'/g, ` from '$1${V}'`));
 
 // Classic scripts, loaded in this order before the interface. Those shared with the computer are wrapped in a function to keep the page clean.
-const SHARED = ['moodle-client', 'sync', 'demo'];
+const SHARED = ['moodle-client', 'sync', 'notify', 'demo'];
 const SCRIPTS = [...SHARED.map((f) => `shared/${f}.js`), 'shared/web-core.js', 'web-bridge.js'];
 for (const f of SHARED) write(`shared/${f}.js`, `(function () {\n${read(`src/main/${f}.js`)}\n})();\n`);
 

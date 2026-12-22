@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { MoodleError } = require('../src/main/moodle-client');
 const S = require('../src/main/sync');
+const N = require('../src/main/notify');
 const { createCampus } = require('./campus');
 
 const HOUR = 3600;
@@ -228,7 +229,7 @@ test('damaged data: an empty or unreadable item never makes the sync fail', asyn
       }
       const r = S.applySync(data, store, at);
       Object.assign(store, clone({ data, snapshot: r.snapshot, feed: r.feed, lastSync: at }));
-      const notes = [...S.buildNotifications(r.newItems, data), ...S.dueReminders(data.deadlines, {}, at, data).reminders];
+      const notes = [...N.planNews({ items: r.newItems, data, now: at }).notifications, ...N.planReminders({ deadlines: data.deadlines, data, now: at }).reminders];
       for (const n of notes) assert.doesNotMatch(`${n.title} ${n.body}`, /undefined|\[object|NaN|null/, `seed ${seed}`);
     }
   }
