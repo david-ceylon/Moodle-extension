@@ -1,13 +1,23 @@
 // Moodle+ — interface (Preact + htm, sans étape de compilation)
-import { html, render, useState, useEffect, useMemo, useRef, useCallback } from '../../node_modules/htm/preact/standalone.module.js';
-import { t, setLang, getLang, locale, LANGS } from './i18n.js';
+import { html, render, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useErrorBoundary } from '../../node_modules/htm/preact/standalone.module.js';
+import { t, setLang, getLang, langInfo, LANGS } from './i18n.js';
+import {
+  nowS, courseName, courseTag, courseCode, courseActivity, extOf, subfolder, fmtSize, fmtPercent, compareText, fmtDate, fmtTime, dayDiff,
+  fmtRelative, dayLabel, at, countdown, initials, isolate, normalize, textDir, prettyUrl, fileNameOf, richText, preview,
+} from './format.js';
 
 const api = window.moodle;
-const IS_WEB = api.platform === 'web';
 const IS_NATIVE = !!api.native; // appli Android (Capacitor)
 const IS_EXT = !!api.extension; // extension Chrome
+const IS_DESKTOP = api.platform !== 'web'; // application de bureau (Electron)
+const IS_WEB = !IS_DESKTOP && !IS_NATIVE && !IS_EXT; // web-app (iPhone…)
+const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/^Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone; // ouverte depuis l'écran d'accueil
+const CAN_BULK = IS_DESKTOP || IS_EXT; // « Tout télécharger » : ordinateur et extension Chrome
 const ANDROID_APK_URL = 'https://github.com/david-ceylon/Moodle-extension/releases/download/android/Moodle-Plus.apk';
 const DEFAULT_SITE = 'moodle.jct.ac.il';
+const DAY = 86400;
+document.documentElement.dataset.os = api.os || ''; // macOS : les boutons de la fenêtre sont posés sur l'interface
 
 // ===========================================================================
 // Icônes (style « lucide », dessinées en SVG)
@@ -54,11 +64,11 @@ const ICONS = {
 };
 
 function Icon({ name, cls = '' }) {
-  return html`<svg class=${'icon ' + cls} viewBox="0 0 24 24" dangerouslySetInnerHTML=${{ __html: ICONS[name] || ICONS.file }}></svg>`;
+  return html`<svg class=${'icon ' + cls} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML=${{ __html: ICONS[name] || ICONS.file }}></svg>`;
 }
 
 // ===========================================================================
-// Utilitaires
+// Types d'activités et de fichiers
 // ===========================================================================
 const PALETTE = ['#5b5bf0', '#e5484d', '#12a594', '#e2711d', '#8e4ec6', '#2f6fe4', '#d6409f', '#1d9a57', '#c28a00', '#0891b2', '#6e56cf', '#e54666'];
 
@@ -86,344 +96,412 @@ const MODS = {
 const modInfo = (m) => ({ ...(MODS[m] || { icon: 'layers', color: '#64748b' }), label: MODS[m] ? t('mod.' + m) : t('mod.other') });
 const newLabel = (m) => (MODS[m] && t('new.' + m) !== 'new.' + m ? t('new.' + m) : t('new.other'));
 
-const EXT_COLORS = [
-  [/^pdf$/, '#e5484d'], [/^docx?$|^odt$|^rtf$/, '#2f6fe4'], [/^xlsx?$|^csv$|^ods$/, '#1d9a57'], [/^pptx?$|^odp$/, '#e2711d'],
-  [/^(zip|rar|7z|tar|gz)$/, '#8e4ec6'], [/^(png|jpe?g|gif|svg|webp)$/, '#12a594'], [/^(mp4|mov|avi|mkv|webm|mp3|wav)$/, '#d6409f'],
-  [/^(py|java|c|cpp|h|js|ts|sql|ipynb|r|m|html|css|json)$/, '#475569'],
+const FILE_KINDS = [
+  ['pdf', '#e5484d', /^pdf$/],
+  ['office', '#2f6fe4', /^(doc[xm]?|dotx|odt|rtf)$/],
+  ['office', '#1d9a57', /^(xls[xmb]?|csv|ods)$/],
+  ['office', '#e2711d', /^(ppt[xm]?|pps[xm]?|odp)$/],
+  ['archive', '#8e4ec6', /^(zip|rar|7z|tar|gz|tgz)$/],
+  ['media', '#12a594', /^(png|jpe?g|gif|svg|webp|bmp|tiff?|heic)$/],
+  ['media', '#d6409f', /^(mp4|m4v|mov|avi|mkv|webm|mp3|m4a|wav|ogg)$/],
+  ['code', '#475569', /^(py|java|c|cc|cpp|h|hpp|cs|js|ts|jsx|tsx|sql|ipynb|r|m|asm|s|v|vhd|html?|css|json|xml|ya?ml|sh|txt|md|tex)$/],
 ];
-function extOf(name) {
-  const m = /\.([a-z0-9]{1,5})$/i.exec(name || '');
-  return m ? m[1].toLowerCase() : '';
-}
-function extColor(ext) {
-  for (const [re, c] of EXT_COLORS) if (re.test(ext)) return c;
-  return '#8a91a3';
-}
-const FILE_KINDS = {
-  pdf: (e) => e === 'pdf',
-  office: (e) => /^(docx?|odt|rtf|xlsx?|csv|ods|pptx?|odp)$/.test(e),
-  media: (e) => /^(png|jpe?g|gif|svg|webp|mp4|mov|avi|mkv|webm|mp3|wav)$/.test(e),
-  archive: (e) => /^(zip|rar|7z|tar|gz)$/.test(e),
-  code: (e) => /^(py|java|c|cpp|h|js|ts|sql|ipynb|r|m|html|css|json|txt|md)$/.test(e),
-};
+const fileKind = (ext) => FILE_KINDS.find(([, , re]) => re.test(ext)) || ['', '#8a91a3'];
+const isLink = (f) => f.type === 'url';
 
-function fmtSize(b) {
-  if (!b) return '';
-  const [B, K, M] = t('size.units');
-  if (b < 1024) return b + ' ' + B;
-  if (b < 1048576) return Math.round(b / 1024) + ' ' + K;
-  return (b / 1048576).toLocaleString(locale(), { maximumFractionDigits: b < 10485760 ? 1 : 0 }) + ' ' + M;
-}
-const nowS = () => Math.floor(Date.now() / 1000);
-const rtfCache = {};
-const rtf = { format: (v, u) => (rtfCache[locale()] ||= new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' })).format(v, u) };
-function fmtRelative(ts) {
-  if (!ts) return '';
-  const d = ts - nowS();
-  const a = Math.abs(d);
-  if (a < 60) return t('time.now');
-  if (a < 3600) return rtf.format(Math.round(d / 60), 'minute');
-  if (a < 86400) return rtf.format(Math.round(d / 3600), 'hour');
-  if (a < 86400 * 7) return rtf.format(Math.round(d / 86400), 'day');
-  return fmtDate(ts);
-}
-function fmtDate(ts, opts = { day: 'numeric', month: 'short', year: 'numeric' }) {
-  return new Date(ts * 1000).toLocaleDateString(locale(), opts);
-}
-function fmtTime(ts) {
-  return new Date(ts * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-}
-function startOfDay(ts) {
-  const d = new Date(ts * 1000);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime() / 1000;
-}
-function dayLabel(ts) {
-  const today = startOfDay(nowS());
-  const day = startOfDay(ts);
-  if (day === today) return t('time.today');
-  if (day === today - 86400) return t('time.yesterday');
-  if (day === today + 86400) return t('time.tomorrow');
-  return new Date(ts * 1000).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
-}
-function countdown(ts) {
-  const d = ts - nowS();
-  if (d < 0) return { text: t('time.late', humanDuration(-d)), cls: 'urg-high', level: 'overdue' };
-  const cls = d < 86400 ? 'urg-high' : d < 3 * 86400 ? 'urg-mid' : 'urg-low';
-  return { text: t('time.in', humanDuration(d)), cls, level: cls };
-}
-function humanDuration(s) {
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return t('dur', d, h, m);
-}
-function initials(name) {
-  return String(name || '?').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
-}
+// ===========================================================================
+// Outils
+// ===========================================================================
+const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
 // Textes traduits contenant un peu de HTML (<b>…</b>) : uniquement nos propres chaînes, jamais du contenu Moodle
 const tHtml = (key, ...a) => html`<span dangerouslySetInnerHTML=${{ __html: t(key, ...a) }}></span>`;
-const at = (ts) => t('time.at', dayLabel(ts), fmtTime(ts));
-function cover(c) {
-  return `linear-gradient(135deg, ${c} 0%, color-mix(in srgb, ${c} 55%, #1a1040) 100%)`;
+const cover = (c) => `linear-gradient(135deg, ${c} 0%, color-mix(in srgb, ${c} 55%, #1a1040) 100%)`;
+const uid = () => Math.random().toString(36).slice(2);
+
+/** Message d'erreur lisible : « [code] texte » → traduction du code si elle existe. */
+function cleanErr(err) {
+  const msg = String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': /, '').replace(/^\w*Error: /, '');
+  const m = /^\[(\w+)\]\s*(.*)$/s.exec(msg);
+  if (!m) return msg;
+  const tr = t('err.' + m[1]);
+  return tr === 'err.' + m[1] ? m[2] : tr;
 }
-function normalize(s) {
-  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const isCancelled = (err) => (err && err.code === 'cancelled') || /\[cancelled\]/.test(String(err && err.message));
+
+/** Rend un élément quelconque utilisable à la souris, au doigt et au clavier. */
+const press = (fn) => ({
+  role: 'button',
+  tabIndex: 0,
+  onClick: fn,
+  onKeyDown: (e) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || e.target !== e.currentTarget) return;
+    e.preventDefault();
+    fn(e);
+  },
+});
+
+/** Toute la ligne ouvre l'élément (plus facile à toucher du doigt), sauf ses boutons et ses liens. */
+const pressRow = (open) => (e) => { if (!e.target.closest('button, a, [role="button"]') && !String(getSelection())) open(); };
+
+/** Progression de la synchronisation : suivie à part, pour ne pas redessiner tout l'écran à chaque étape. */
+let progress = null;
+const progressViews = new Set();
+api.on('sync:progress', (p) => { progress = p; progressViews.forEach((set) => set(p)); });
+function useProgress() {
+  const [p, set] = useState(progress);
+  useEffect(() => { set(progress); progressViews.add(set); return () => progressViews.delete(set); }, []);
+  return p;
+}
+
+/** Filtres et listes dépliées : retrouvés quand on revient à l'écran par « retour ». Sans nom, rien n'est gardé. */
+const kept = new Map();
+const forget = (prefix) => { for (const k of [...kept.keys()]) if (k.startsWith(prefix)) kept.delete(k); };
+function useKept(key, initial) {
+  const [value, set] = useState(kept.has(key) ? kept.get(key) : initial);
+  return [value, (v) => { if (key) kept.set(key, v); set(v); }];
 }
 
 // ===========================================================================
 // Petits composants réutilisables
+//   dir="auto" : chaque nom venant de Moodle garde son sens de lecture (hébreu ou non),
+//   mais reste aligné comme le reste de l'écran (voir styles.css).
 // ===========================================================================
-function FileRow({ f, ctx, compact }) {
-  const ext = extOf(f.name);
-  const isLink = f.type === 'url';
+
+/**
+ * Nom de fichier : l'extension reste collée au nom, et un nom long passe à la ligne au lieu d'être coupé (.fname).
+ * Interface de gauche à droite : « 1 סיכום.pdf », comme sur l'ordinateur ; interface en hébreu : l'extension vient à la fin, à gauche.
+ */
+function FileName({ name }) {
+  const ext = extOf(name);
+  const cut = ext ? name.length - ext.length - 1 : name.length;
+  const rtl = langInfo().dir === 'rtl' && textDir(name.slice(0, cut)) === 'rtl';
+  return html`<span class="fname" dir=${rtl ? 'rtl' : 'ltr'}><bdi>${name.slice(0, cut)}</bdi>${name.slice(cut)}</span>`;
+}
+
+function FileIcon({ f, small }) {
+  const ext = extOf(f.name) || (f.mimetype === 'application/pdf' ? 'pdf' : '');
+  return html`<div class=${'file-ext' + (small ? ' small-ext' : '')} style=${{ background: isLink(f) ? '#12a594' : fileKind(ext)[1] }}>
+    ${isLink(f) ? html`<${Icon} name="link" cls="sm" />` : ext ? ext.slice(0, 4).toUpperCase() : html`<${Icon} name="file" cls="sm" />`}</div>`;
+}
+
+/** Petites informations séparées par « · » ; chacune garde son sens de lecture. Si c'est « un nom : une valeur », chaque morceau est déjà isolé. */
+function Meta({ items }) {
+  return items.filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}${typeof x === 'string' ? html`<bdi>${x}</bdi>` : x}`);
+}
+
+function FileRow({ f, ctx, isNew, onUse }) {
+  const link = isLink(f);
+  const open = () => { if (onUse) onUse(); return link ? ctx.openLink(f.url) : ctx.openFile(f); };
+  const info = link ? [] : [subfolder(f), fmtSize(f.size), f.time ? fmtRelative(f.time) : ''].filter(Boolean);
   return html`
-    <div class="file">
-      <div class="file-ext" style=${{ background: isLink ? '#12a594' : extColor(ext) }}>${isLink ? html`<${Icon} name="link" cls="sm" />` : (ext || '?').slice(0, 4).toUpperCase()}</div>
+    <div class="file" onClick=${pressRow(open)}>
+      <${FileIcon} f=${f} />
       <div class="grow">
-        <div class="file-name ellipsis" title=${f.name} onClick=${() => ctx.openFile(f)}>${isLink ? f.url : f.name}</div>
-        ${!compact && html`<div class="faint small">${[fmtSize(f.size), f.time ? fmtRelative(f.time) : ''].filter(Boolean).join(' · ')}</div>`}
+        <div class="row">
+          <div class="file-name" title=${link ? f.url : f.name} ...${press(open)}>${link ? html`<div class="ellipsis align" dir="ltr">${prettyUrl(f.url)}</div>` : html`<${FileName} name=${f.name} />`}</div>
+          ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
+        </div>
+        ${info.length > 0 && html`<div class="faint small ellipsis"><${Meta} items=${info} /></div>`}
       </div>
       <div class="file-actions">
-        <button class="btn ghost sm icon-only" title=${t('common.open')} onClick=${() => ctx.openFile(f)}><${Icon} name=${isLink ? 'external' : 'eye'} cls="sm" /></button>
-        ${!isLink && html`<button class="btn ghost sm icon-only" title=${t('common.saveAs')} onClick=${() => ctx.saveFile(f)}><${Icon} name="download" cls="sm" /></button>`}
+        <button class="btn ghost sm icon-only" title=${t('common.open')} onClick=${open}><${Icon} name=${link ? 'external' : 'eye'} cls="sm" /></button>
+        ${!link && html`<button class="btn ghost sm icon-only" title=${t('common.saveAs')} onClick=${() => { if (onUse) onUse(); ctx.saveFile(f); }}><${Icon} name="download" cls="sm" /></button>`}
       </div>
+    </div>`;
+}
+
+/** Fichiers d'un dossier ou d'une nouveauté : les premiers (les nouveaux d'abord), le reste sur demande. */
+function FileList({ files, ctx, isNew = () => false, onUse, max = 6, kept: name }) {
+  const [all, setAll] = useKept(name, false);
+  const list = [...files].sort((a, b) => isNew(b) - isNew(a));
+  const shown = all || files.length <= max + 1 ? list : list.slice(0, max);
+  return html`
+    <div class="files">
+      ${shown.map((f) => html`<${FileRow} key=${f.path || f.url} f=${f} ctx=${ctx} isNew=${isNew(f)} onUse=${onUse} />`)}
+      ${shown.length < files.length && html`<button class="btn ghost sm files-more" onClick=${() => setAll(true)}>${t('feed.moreFiles', files.length - shown.length)}</button>`}
     </div>`;
 }
 
 function CoursePill({ course, ctx }) {
   if (!course) return null;
-  return html`<span class="pill course" style=${{ '--c': ctx.color(course.id) }} onClick=${(e) => { e.stopPropagation(); ctx.go({ view: 'course', courseId: course.id }); }} role="button">${course.shortname || course.fullname}</span>`;
+  return html`<button class="pill course" dir="auto" title=${course.fullname} style=${{ '--c': ctx.color(course.id) }} onClick=${(e) => { e.stopPropagation(); ctx.go({ view: 'course', courseId: course.id }); }}>${courseTag(course)}</button>`;
 }
 
 function Empty({ icon = 'inbox', title, text, children }) {
-  return html`<div class="empty"><${Icon} name=${icon} /><div style=${{ fontWeight: 650, fontSize: '15px', color: 'var(--text)' }}>${title}</div><div>${text}</div>${children}</div>`;
+  return html`<div class="empty"><${Icon} name=${icon} /><div class="empty-title">${title}</div><div>${text}</div>${children && html`<div class="empty-actions">${children}</div>`}</div>`;
 }
 
-function Switch({ on, onChange }) {
-  return html`<button class=${'switch' + (on ? ' on' : '')} onClick=${() => onChange(!on)} aria-pressed=${on}></button>`;
+function Switch({ on, onChange, label }) {
+  return html`<button type="button" class=${'switch' + (on ? ' on' : '')} onClick=${() => onChange(!on)} role="switch" aria-checked=${!!on} aria-label=${label}></button>`;
 }
+
+/** Suite d'une longue liste : ajoutée toute seule quand on arrive en bas (le bouton sert de secours). */
+function More({ left, onMore }) {
+  const ref = useRef(null);
+  const more = useRef(onMore);
+  more.current = onMore;
+  useEffect(() => {
+    if (!window.IntersectionObserver) return undefined;
+    const watch = new IntersectionObserver((list) => { if (list.some((e) => e.isIntersecting)) more.current(); }, { root: ref.current.closest('.content'), rootMargin: '800px' });
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, [left]);
+  return html`<div class="more" ref=${ref}><button class="btn" onClick=${onMore}>${t('common.more', left)}</button></div>`;
+}
+
+/** Texte venant de Moodle, avec ses liens cliquables et le sens de lecture de chaque paragraphe. */
+function RichText({ text, links, ctx, cls = '' }) {
+  const { paragraphs, rest } = useMemo(() => richText(text, links), [text, links]);
+  const follow = (l) => (e) => { e.preventDefault(); e.stopPropagation(); ctx.openLink(l.url); };
+  return html`
+    <div class=${'rich ' + cls}>
+      ${paragraphs.map((p) => html`<p dir=${p.dir}>${p.parts.map((x) => (typeof x === 'string' ? x : html`<a href=${x.url} title=${prettyUrl(x.url)} onClick=${follow(x)}>${x.text}</a>`))}</p>`)}
+      ${rest.length > 0 && html`<div class="links">${rest.map((l) => html`<a class="btn sm" href=${l.url} title=${prettyUrl(l.url)} onClick=${follow(l)}><${Icon} name="link" cls="sm" /> <span class="ellipsis" dir="auto">${l.text === l.url ? prettyUrl(l.url) : l.text}</span></a>`)}</div>`}
+    </div>`;
+}
+
+/** Fenêtre au-dessus de l'écran. Un clic à côté la ferme, sauf s'il termine une sélection de texte commencée dedans. */
+function Overlay({ onClose, children }) {
+  const ref = useRef(null);
+  const outside = useRef(false);
+  useEffect(() => {
+    const before = document.activeElement;
+    if (!ref.current.contains(before)) ref.current.focus({ preventScroll: true });
+    return () => { if (before && before.isConnected && before.focus) before.focus({ preventScroll: true }); };
+  }, []);
+  return html`
+    <div class="overlay" ref=${ref} tabIndex="-1" role="dialog" aria-modal="true"
+      onMouseDown=${(e) => { outside.current = e.target === e.currentTarget; }}
+      onClick=${(e) => { if (outside.current && e.target === e.currentTarget) onClose(); }}>${children}</div>`;
+}
+const CloseButton = ({ onClose }) => html`<button class="btn ghost icon-only" title=${t('common.close')} onClick=${onClose}><${Icon} name="x" /></button>`;
+
+function LangSwitch({ onLang }) {
+  return html`
+    <div class="lang-switch" role="group" aria-label=${t('common.language')}>
+      ${LANGS.map((l) => html`<button class=${getLang() === l.code ? 'active' : ''} onClick=${() => onLang(l.code)} lang=${l.code} title=${l.label}>${l.code === 'he' ? 'עב' : l.code.toUpperCase()}</button>`)}
+    </div>`;
+}
+
+const Steps = ({ keys }) => html`<div class="steps">${keys.map((k, i) => html`<div class="step"><div class="step-num">${i + 1}</div><div>${tHtml(k)}</div></div>`)}</div>`;
 
 // ===========================================================================
 // Écran de connexion
 // ===========================================================================
-function LoginScreen({ onLoggedIn, toast, expiredAccount, onLang }) {
+function LoginCard({ title, intro, error, onLang, expired, onDemo, onOffline, busy, children }) {
+  return html`
+    <div class="login-wrap">
+      <div class="card login-card">
+        <div class="row"><div class="brand-logo big">M+</div><span class="grow"></span><${LangSwitch} onLang=${onLang} /></div>
+        <h1>${title}</h1>
+        <p class="muted" style=${{ margin: 0 }}>${intro}</p>
+        ${children}
+        ${error && html`<div class="error" role="alert">${error}</div>`}
+        <div class="divider">${t('common.or')}</div>
+        ${expired
+          ? html`<button class="btn block" onClick=${onOffline}>${t('app.offline')}</button>`
+          : html`<button class="btn block" onClick=${onDemo} disabled=${busy}><${Icon} name="sparkles" cls="sm" /> ${t('common.demoButton')}</button>`}
+        ${(!IS_WEB || expired) && html`<p class="faint small login-privacy"><${Icon} name="lock" cls="sm" /> ${t('login.privacy')}</p>`}
+      </div>
+    </div>`;
+}
+
+function LoginScreen({ onLoggedIn, expiredAccount, onOffline, onLang }) {
   const [url, setUrl] = useState(() => {
-    try { return expiredAccount?.siteUrl || localStorage.getItem('lastSite') || DEFAULT_SITE; } catch { return DEFAULT_SITE; }
+    if (expiredAccount) return expiredAccount.siteUrl;
+    try { return localStorage.getItem('lastSite') || DEFAULT_SITE; } catch { return DEFAULT_SITE; }
   });
   const [site, setSite] = useState(null);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
 
-  const check = async (e) => {
-    e && e.preventDefault();
+  /** Lance une action en affichant l'attente, puis l'erreur éventuelle (rien si l'utilisateur a lui-même annulé). */
+  const attempt = async (setPending, fn) => {
     setError('');
-    setBusy(true);
-    try {
-      const s = await api.checkSite(url);
-      setSite(s);
-      try { localStorage.setItem('lastSite', url); } catch {}
-    } catch (err) {
-      setError(cleanErr(err) + ' — ' + t('login.checkAddress'));
-    } finally {
-      setBusy(false);
-    }
+    setPending(true);
+    try { await fn(); } catch (e) { setError(isCancelled(e) ? '' : cleanErr(e)); } finally { setPending(false); }
   };
+  const check = () => attempt(setBusy, async () => {
+    setSite(await api.checkSite(url));
+    try { localStorage.setItem('lastSite', url); } catch { /* navigation privée */ }
+  });
+  const login = () => attempt(setWaiting, async () => onLoggedIn(await api.login({ siteUrl: site.siteUrl, siteName: site.siteName, launchUrl: site.launchUrl })));
+  const pair = (link) => attempt(setBusy, async () => onLoggedIn(await api.pairWithLink(link)));
+  const demo = () => attempt(setBusy, async () => onLoggedIn(await api.startDemo()));
 
-  const login = async (s) => {
-    setError('');
-    setWaiting(true);
-    try {
-      const state = await api.login({ siteUrl: s.siteUrl, siteName: s.siteName, launchUrl: s.launchUrl });
-      onLoggedIn(state);
-    } catch (err) {
-      setError(cleanErr(err));
-    } finally {
-      setWaiting(false);
-    }
-  };
+  // Session expirée : l'adresse est déjà connue, on prépare tout de suite le bouton « Se connecter »
+  useEffect(() => { if (expiredAccount && !IS_WEB) check(); }, []);
 
-  const demo = async () => {
-    setBusy(true);
-    try { onLoggedIn(await api.startDemo()); } catch (err) { setError(cleanErr(err)); } finally { setBusy(false); }
-  };
-
-  if (IS_WEB && !api.canLogin) return html`<${PhoneLogin} demo=${demo} busy=${busy} error=${error} expired=${!!expiredAccount} onLang=${onLang} />`;
+  const card = { error, busy, onLang, onDemo: demo, onOffline, expired: !!expiredAccount };
+  if (IS_WEB) return html`<${PhoneLogin} card=${card} onPair=${pair} />`;
 
   return html`
-    <div class="login-wrap">
-      <div class="card login-card">
-        <div class="row"><div class="brand-logo" style=${{ width: '48px', height: '48px', fontSize: '22px', borderRadius: '14px' }}>M+</div><span class="grow"></span><${LangSwitch} onLang=${onLang} /></div>
-        <h1>${expiredAccount ? t('login.expired') : t('login.welcome')}</h1>
-        <p class="muted" style=${{ margin: 0 }}>${t('app.tagline')}</p>
-
-        ${!site && html`
-          <form onSubmit=${check} style=${{ marginTop: '22px' }}>
-            <label class="small muted" style=${{ fontWeight: 600 }}>${t('login.siteLabel')}</label>
-            <input class="input" dir="ltr" style=${{ marginTop: '6px' }} placeholder="moodle.mon-universite.fr" value=${url} onInput=${(e) => setUrl(e.target.value)} autofocus />
-            <button class="btn primary block" style=${{ marginTop: '12px' }} disabled=${busy || !url.trim()}>
-              ${busy ? html`<${Icon} name="refresh" cls="sm spin" />` : null} ${t('login.continue')}
-            </button>
-          </form>`}
-
-        ${site && html`
-          <div class="site-preview">
-            ${site.logo ? html`<img src=${site.logo} alt="" />` : html`<div class="brand-logo" style=${{ background: 'var(--accent)' }}><${Icon} name="book" /></div>`}
-            <div class="grow">
-              <div style=${{ fontWeight: 650 }}>${site.siteName}</div>
-              <div class="faint small ellipsis">${site.siteUrl}</div>
-            </div>
-            <button class="btn ghost sm" onClick=${() => { setSite(null); setWaiting(false); }}>${t('login.change')}</button>
+    <${LoginCard} ...${card} title=${t(expiredAccount ? 'login.expired' : 'login.welcome')} intro=${t(expiredAccount ? 'login.expiredText' : 'app.tagline')}>
+      ${!site && html`
+        <form onSubmit=${(e) => { e.preventDefault(); check(); }} style=${{ marginTop: '22px' }}>
+          <label class="small muted" for="site" style=${{ fontWeight: 600 }}>${t('login.siteLabel')}</label>
+          <input id="site" class="input" dir="ltr" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck=${false} style=${{ marginTop: '6px' }} placeholder="moodle.mon-universite.fr" value=${url} onInput=${(e) => setUrl(e.target.value)} autofocus />
+          <button class="btn primary block" style=${{ marginTop: '12px' }} disabled=${busy || !url.trim()}>
+            ${busy && html`<${Icon} name="refresh" cls="sm spin" />`} ${t('login.continue')}
+          </button>
+        </form>`}
+      ${site && html`
+        <div class="site-preview">
+          ${site.logo ? html`<img src=${site.logo} alt="" />` : html`<div class="brand-logo" style=${{ background: 'var(--accent)' }}><${Icon} name="book" /></div>`}
+          <div class="grow">
+            <div class="align" dir="auto" style=${{ fontWeight: 650 }}>${site.siteName}</div>
+            <div class="faint small ellipsis align" dir="ltr">${site.siteUrl}</div>
           </div>
-          <div class="steps">
-            <div class="step"><div class="step-num">1</div><div>${tHtml(IS_NATIVE ? 'login.step1.native' : IS_EXT ? 'login.step1.ext' : 'login.step1.app')}</div></div>
-            <div class="step"><div class="step-num">2</div><div>${tHtml('login.step2')}</div></div>
-            <div class="step"><div class="step-num">3</div><div>${t(IS_NATIVE ? 'login.step3.native' : 'login.step3.app')}</div></div>
-          </div>
-          ${waiting
-            ? html`<div class="waiting"><${Icon} name="shield" cls="lg" /><div><b>${t('login.waiting')}</b><div class="small">${t('login.waitingHint')}</div></div></div>`
-            : html`<button class="btn primary block" onClick=${() => login(site)}><${Icon} name="lock" cls="sm" /> ${t('login.signIn')}</button>`}
-        `}
-
-        ${error && html`<div class="error">${error}</div>`}
-
-        ${!expiredAccount && html`
-          <div class="divider">${t('common.or')}</div>
-          <button class="btn block" onClick=${demo} disabled=${busy}><${Icon} name="sparkles" cls="sm" /> ${t('common.demoButton')}</button>`}
-        <p class="faint small" style=${{ marginTop: '18px', marginBottom: 0 }}>
-          <${Icon} name="lock" cls="sm" /> ${t('login.privacy')}
-        </p>
-      </div>
-    </div>`;
-}
-
-function PhoneLogin({ demo, busy, error, expired, onLang }) {
-  return html`
-    <div class="login-wrap">
-      <div class="card login-card">
-        <div class="row"><div class="brand-logo" style=${{ width: '48px', height: '48px', fontSize: '22px', borderRadius: '14px' }}>M+</div><span class="grow"></span><${LangSwitch} onLang=${onLang} /></div>
-        <h1>${expired ? t('phone.expired') : t('phone.title')}</h1>
-        <p class="muted" style=${{ margin: 0 }}>${t('phone.intro')}</p>
-        ${/android/i.test(navigator.userAgent) && html`
-          <div class="waiting" style=${{ marginTop: '16px' }}>
-            <${Icon} name="download" cls="lg" />
-            <div><b>${t('phone.androidTitle')}</b><div class="small">${t('phone.androidText')}</div>
-            <a class="btn primary sm" style=${{ marginTop: '8px' }} href=${ANDROID_APK_URL}>${t('phone.androidButton')}</a></div>
-          </div>`}
-        <div class="steps">
-          ${[1, 2, 3, 4].map((n) => html`<div class="step"><div class="step-num">${n}</div><div>${tHtml('phone.step' + n)}</div></div>`)}
+          ${!waiting && html`<button class="btn ghost sm" onClick=${() => { setSite(null); setError(''); }}>${t('login.change')}</button>`}
         </div>
-        ${error && html`<div class="error">${error}</div>`}
-        <div class="divider">${t('common.or')}</div>
-        <button class="btn block" onClick=${demo} disabled=${busy}><${Icon} name="sparkles" cls="sm" /> ${t('common.demoButton')}</button>
-      </div>
-    </div>`;
+        <${Steps} keys=${[IS_NATIVE ? 'login.step1.native' : IS_EXT ? 'login.step1.ext' : 'login.step1.app', 'login.step2', IS_NATIVE ? 'login.step3.native' : 'login.step3.app']} />
+        ${waiting
+          ? html`<div class="waiting"><${Icon} name="shield" cls="lg" /><div><b>${t('login.waiting')}</b><div class="small">${t('login.waitingHint')}</div></div></div>`
+          : html`<button class="btn primary block" onClick=${login}><${Icon} name="lock" cls="sm" /> ${t('login.signIn')}</button>`}
+      `}
+    <//>`;
 }
 
-function PairingModal({ onClose, toast }) {
+/** Web-app (iPhone) : connexion grâce à l'ordinateur, en scannant un QR code ou en collant le lien de connexion. */
+function PhoneLogin({ card, onPair }) {
+  const [link, setLink] = useState('');
+  const input = useRef(null);
+  const type = (e) => {
+    const text = e.target.value;
+    setLink(text);
+    if (/#pair=[\w-]{20,}/.test(text)) onPair(text); // lien collé en entier : pas besoin d'un autre appui
+  };
+  const paste = async () => {
+    let text = link.trim();
+    if (!text) {
+      try { text = (await navigator.clipboard.readText()).trim(); } catch { /* refusé : l'utilisateur colle lui-même dans le champ */ }
+    }
+    if (text) onPair(text);
+    else input.current.focus();
+  };
+  const android = /android/i.test(navigator.userAgent);
+  const fromHome = IS_IOS && IS_STANDALONE; // l'iPhone sépare les données de Safari et celles de l'écran d'accueil
+  return html`
+    <${LoginCard} ...${card} title=${t(card.expired ? 'phone.expired' : 'phone.title')} intro=${t(card.expired ? 'phone.expiredText' : 'phone.intro')}>
+      ${android && html`
+        <div class="waiting">
+          <${Icon} name="download" cls="lg" />
+          <div><b>${t('phone.androidTitle')}</b><div class="small">${t('phone.androidText')}</div>
+          <a class="btn primary sm" style=${{ marginTop: '8px' }} href=${ANDROID_APK_URL}>${t('phone.androidButton')}</a></div>
+        </div>`}
+      ${fromHome && !card.expired && html`<div class="waiting"><${Icon} name="link" cls="lg" /><div><b>${t('phone.homeTitle')}</b><div class="small">${tHtml('phone.homeText')}</div></div></div>`}
+      ${!fromHome && html`<${Steps} keys=${['phone.step1', 'phone.step2', 'phone.step3', 'phone.step4']} />`}
+      <form class="paste-link" onSubmit=${(e) => { e.preventDefault(); paste(); }}>
+        <label class="small muted" for="link" style=${{ fontWeight: 600 }}>${t('phone.linkLabel')}</label>
+        <div class="row">
+          <input id="link" ref=${input} class="input" dir="ltr" type="text" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck=${false} placeholder="https://…#pair=…" value=${link} onInput=${type} />
+          <button class="btn primary" disabled=${card.busy}>${card.busy && html`<${Icon} name="refresh" cls="sm spin" />`} ${t(link.trim() ? 'login.continue' : 'phone.paste')}</button>
+        </div>
+      </form>
+    <//>`;
+}
+
+function PairingModal({ onClose, ctx }) {
   const [pair, setPair] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => { api.phonePairing().then(setPair).catch((e) => setError(cleanErr(e))); }, []);
   return html`
-    <div class="overlay" onClick=${onClose}>
-      <div class="card modal" onClick=${(e) => e.stopPropagation()}>
-        <div class="row"><h2 class="grow">${t('pair.title')}</h2><button class="btn ghost icon-only" onClick=${onClose}><${Icon} name="x" /></button></div>
+    <${Overlay} onClose=${onClose}>
+      <div class="card modal">
+        <div class="row"><h2 class="grow">${t('pair.title')}</h2><${CloseButton} onClose=${onClose} /></div>
         ${error && html`<div class="error">${error}</div>`}
         ${pair && html`
           <div class="pair">
             <img class="qr" src=${pair.qr} alt=${t('pair.alt')} />
-            <div class="steps" style=${{ margin: 0 }}>
-              ${[1, 2, 3].map((n) => html`<div class="step"><div class="step-num">${n}</div><div>${tHtml('pair.step' + n)}</div></div>`)}
-            </div>
+            <${Steps} keys=${['pair.step1', 'pair.step2', 'pair.step3']} />
           </div>
-          <button class="btn sm" style=${{ marginTop: '14px' }} onClick=${async () => { await api.copy(pair.link); toast(t('pair.copied')); }}><${Icon} name="link" cls="sm" /> ${t('pair.copy')}</button>
-          <p class="small" style=${{ color: 'var(--warn)', marginBottom: 0 }}><${Icon} name="lock" cls="sm" /> ${t('pair.warning')}</p>`}
+          <button class="btn sm" style=${{ marginTop: '14px' }} onClick=${() => ctx.copy(pair.link, 'pair.copied')}><${Icon} name="link" cls="sm" /> ${t('pair.copy')}</button>
+          <p class="small warn-text" style=${{ marginBottom: 0 }}><${Icon} name="lock" cls="sm" /> ${t('pair.warning')}</p>`}
         ${!pair && !error && html`<div class="empty"><${Icon} name="refresh" cls="spin" /></div>`}
       </div>
-    </div>`;
-}
-
-/** Message d'erreur lisible : « [code] texte » → traduction du code si elle existe. */
-function cleanErr(err) {
-  const msg = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  const m = /^\[(\w+)\]\s*(.*)$/s.exec(msg);
-  if (!m) return msg;
-  const tr = t('err.' + m[1]);
-  return tr === 'err.' + m[1] ? m[2] : tr;
-}
-
-function LangSwitch({ onLang }) {
-  return html`
-    <div class="lang-switch" role="group" aria-label=${t('common.language')}>
-      ${LANGS.map((l) => html`<button class=${getLang() === l.code ? 'active' : ''} onClick=${() => onLang(l.code)} lang=${l.code}>${l.code === 'he' ? 'עב' : l.code.toUpperCase()}</button>`)}
-    </div>`;
+    <//>`;
 }
 
 // ===========================================================================
 // Barre latérale & barre du haut
 // ===========================================================================
-function Sidebar({ ctx, route, data, counts, account }) {
-  const user = data?.site?.user;
-  const NavItem = ({ view, icon, label, badge, badgeCls }) => html`
-    <button class=${'nav-item' + (route.view === view ? ' active' : '')} onClick=${() => ctx.go({ view })}>
+const badgeText = (n) => (n > 99 ? '99+' : n);
+
+function NavItem({ active, onClick, icon, label, badge, badgeCls = '' }) {
+  return html`
+    <button class=${'nav-item' + (active ? ' active' : '')} onClick=${onClick}>
       <${Icon} name=${icon} /> ${label}
-      ${badge ? html`<span class=${'badge ' + (badgeCls || '')}>${badge}</span>` : null}
+      ${badge ? html`<span class=${'badge ' + badgeCls}>${badgeText(badge)}</span>` : null}
     </button>`;
-  const courses = [...(data?.courses || [])].sort((a, b) => (b.favourite - a.favourite) || (counts.byCourse[b.id] || 0) - (counts.byCourse[a.id] || 0) || b.lastaccess - a.lastaccess);
+}
+
+function Sidebar({ ctx, route, state, counts }) {
+  const user = state.data?.site?.user;
+  const nav = (view, icon, label, badge, badgeCls) => html`<${NavItem} active=${route.view === view} onClick=${() => ctx.go({ view })} icon=${icon} label=${label} badge=${badge} badgeCls=${badgeCls} />`;
   return html`
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-logo">M+</div>
         <div class="grow">
-          <div class="brand-name">Moodle+</div>
-          <div class="brand-site ellipsis" title=${account?.siteName}>${account?.siteName || ''}</div>
+          <div class="brand-name align" dir="ltr">Moodle+</div>
+          <div class="brand-site ellipsis" dir="auto" title=${state.account?.siteName}>${state.account?.siteName || ''}</div>
         </div>
       </div>
       <nav class="nav">
-        <${NavItem} view="feed" icon="sparkles" label=${t('nav.feed')} badge=${counts.unread} />
-        <${NavItem} view="deadlines" icon="calendar" label=${t('nav.deadlines')} badge=${counts.urgent} badgeCls="danger" />
-        <${NavItem} view="courses" icon="grid" label=${t('nav.courses')} />
-        <${NavItem} view="files" icon="files" label=${t('nav.files')} />
-        <${NavItem} view="grades" icon="award" label=${t('nav.grades')} />
+        ${nav('feed', 'sparkles', t('nav.feed'), counts.unread)}
+        ${nav('deadlines', 'calendar', t('nav.deadlines'), counts.urgent, 'danger')}
+        ${nav('courses', 'grid', t('nav.courses'))}
+        ${nav('files', 'files', t('nav.files'))}
+        ${nav('grades', 'award', t('nav.grades'))}
       </nav>
       <div class="nav-title">${t('nav.courseList')}</div>
       <div class="course-nav">
-        ${courses.map((c) => html`
-          <button class=${'nav-item' + (route.view === 'course' && route.courseId === c.id ? ' active' : '')} onClick=${() => ctx.go({ view: 'course', courseId: c.id })} title=${c.fullname}>
+        ${ctx.courses.map((c) => html`
+          <button key=${c.id} class=${'nav-item' + (route.view === 'course' && route.courseId === c.id ? ' active' : '')} onClick=${() => ctx.go({ view: 'course', courseId: c.id })} title=${c.fullname}>
             <span class="dot" style=${{ background: ctx.color(c.id) }}></span>
-            <span class="ellipsis grow">${c.fullname}</span>
-            ${counts.byCourse[c.id] ? html`<span class="badge soft">${counts.byCourse[c.id]}</span>` : null}
+            <span class="ellipsis grow" dir="auto">${courseName(c)}</span>
+            ${counts.byCourse[c.id] ? html`<span class="badge soft">${badgeText(counts.byCourse[c.id])}</span>` : null}
           </button>`)}
       </div>
       <div class="user-card">
-        <div class="avatar">${user?.picture && !/\/u\/f[12]/.test(user.picture) ? html`<img src=${user.picture} onError=${(e) => (e.target.style.display = 'none')} />` : initials(user?.fullname)}</div>
+        <${Avatar} user=${user} />
         <div class="grow">
-          <div class="ellipsis" style=${{ fontWeight: 600 }}>${user?.fullname || '…'}</div>
-          <div class="faint small">${account?.demo ? t('user.demo') : t('user.connected')}</div>
+          <div class="ellipsis" dir="auto" style=${{ fontWeight: 600 }}>${user?.fullname || '…'}</div>
+          <div class="faint small">${state.demo ? t('user.demo') : t('user.connected')}</div>
         </div>
-        <button class="btn ghost icon-only" title=${t('common.settings')} onClick=${() => ctx.openSettings()}><${Icon} name="settings" /></button>
+        <button class="btn ghost icon-only" title=${t('common.settings')} onClick=${ctx.openSettings}><${Icon} name="settings" /></button>
       </div>
     </aside>`;
 }
 
-function Topbar({ title, ctx, syncing, progress, lastSync, left }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 30000);
-    return () => clearInterval(t);
-  }, []);
+function Avatar({ user }) {
+  const [broken, setBroken] = useState(false);
+  const real = user?.picture && !/\/u\/f[123]\b/.test(user.picture); // f1 : silhouette grise par défaut de Moodle
+  useEffect(() => setBroken(false), [user?.picture]);
+  return html`<div class="avatar">${real && !broken ? html`<img src=${user.picture} alt="" onError=${() => setBroken(true)} />` : initials(user?.fullname)}</div>`;
+}
+
+function Topbar({ title, ctx, state, left }) {
+  const p = useProgress();
+  const syncing = !!p || state.syncing;
+  const label = syncing ? t('top.syncing') + (p ? ' ' + fmtPercent(p.ratio * 100) : '') : state.lastSync ? t('top.synced', fmtRelative(state.lastSync)) : '';
   return html`
     <header class="topbar">
       ${left}
-      <h1 class="ellipsis">${title}</h1>
-      <button class="search-btn" onClick=${() => ctx.openPalette()}><${Icon} name="search" cls="sm" /> <span class="search-label">${t('top.search')}</span><kbd>${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd></button>
+      <h1 class="ellipsis" dir="auto">${title}</h1>
+      <button class="search-btn" title=${t('top.search')} onClick=${ctx.openPalette}><${Icon} name="search" cls="sm" /> <span class="search-label">${t('top.search')}</span><kbd>${/^Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
       <div class="row">
-        <span class="faint small sync-label" style=${{ minWidth: '120px', textAlign: 'end' }}>${syncing ? t('top.syncing') + (progress ? ` ${Math.round(progress.ratio * 100)} %` : '') : lastSync ? t('top.synced', fmtRelative(lastSync)) : ''}</span>
-        <button class="btn icon-only" title=${t('top.syncNow')} onClick=${() => ctx.sync()} disabled=${syncing}><${Icon} name="refresh" cls=${syncing ? 'spin' : ''} /></button>
-        <button class="btn icon-only mobile-only" title=${t('common.settings')} onClick=${() => ctx.openSettings()}><${Icon} name="settings" /></button>
+        <span class="faint small sync-label">${label}</span>
+        <button class="btn icon-only" title=${t('top.syncNow')} onClick=${ctx.sync} disabled=${syncing}><${Icon} name="refresh" cls=${syncing ? 'spin' : ''} /></button>
+        <button class="btn icon-only mobile-only" title=${t('common.settings')} onClick=${ctx.openSettings}><${Icon} name="settings" /></button>
       </div>
     </header>`;
+}
+
+function SyncBar() {
+  const p = useProgress();
+  return p && html`<div class="sync-bar" style=${{ width: Math.max(4, p.ratio * 100) + '%' }}></div>`;
 }
 
 function BottomNav({ ctx, route, counts }) {
@@ -433,16 +511,61 @@ function BottomNav({ ctx, route, counts }) {
     <nav class="bottom-nav">
       ${items.map(([view, icon, label, badge]) => html`
         <button class=${current === view ? 'active' : ''} onClick=${() => ctx.go({ view })}>
-          <span class="bn-icon"><${Icon} name=${icon} />${badge ? html`<span class="bn-badge">${badge > 99 ? '99+' : badge}</span>` : null}</span>
+          <span class="bn-icon"><${Icon} name=${icon} />${badge ? html`<span class="bn-badge">${badgeText(badge)}</span>` : null}</span>
           <span>${label}</span>
         </button>`)}
     </nav>`;
+}
+
+/** Bandeau : dernière synchronisation ratée, ou session expirée mise de côté (« continuer hors ligne »). */
+function SyncNotice({ ctx, state, expired }) {
+  const p = useProgress();
+  if (p || (!expired && !state.syncError)) return null;
+  return html`
+    <div class="notice" role="status">
+      <${Icon} name="alert" />
+      <div class="grow"><b>${expired ? t('login.expired') : t('sync.failed')}</b><div class="small">${expired ? t('sync.expiredText') : cleanErr(state.syncError)}</div></div>
+      <button class="btn sm" onClick=${expired ? ctx.signInAgain : ctx.sync}>${t(expired ? 'sync.signIn' : 'common.retry')}</button>
+    </div>`;
+}
+
+/** Juste après la connexion : les cours ne sont pas encore là. */
+function FirstSync({ ctx, state }) {
+  const p = useProgress();
+  if (!p && !state.syncing) {
+    return html`<div class="content-inner"><${Empty} icon=${state.syncError ? 'alert' : 'refresh'} title=${t(state.syncError ? 'sync.failed' : 'app.noData')} text=${state.syncError ? cleanErr(state.syncError) : t('app.noDataText')}>
+      <button class="btn primary" onClick=${ctx.sync}><${Icon} name="refresh" cls="sm" /> ${t('common.retry')}</button>
+    <//></div>`;
+  }
+  const step = p && p.step !== 'start' ? t('sync.step.' + p.step) : '';
+  return html`
+    <div class="content-inner">
+      <${Empty} icon="refresh" title=${t('app.firstSync')} text=${t('app.firstSyncText')}>
+        <div class="first-sync">
+          <div class="progress"><div style=${{ width: Math.max(3, (p?.ratio || 0) * 100) + '%' }}></div></div>
+          <div class="small muted">${step}${p?.detail ? ` ${p.detail.done} / ${p.detail.total}` : ''} </div>
+        </div>
+      <//>
+    </div>`;
+}
+
+const Crash = ({ error, onRetry }) => html`
+  <div class="login-wrap"><div class="card login-card"><${Empty} icon="alert" title=${t('app.crash')} text=${cleanErr(error)}><button class="btn primary" onClick=${onRetry}>${t('common.retry')}</button><//></div></div>`;
+
+/** Si un écran plante (donnée inattendue de Moodle), le menu reste utilisable au lieu d'une page blanche. */
+function Safe({ children, ctx }) {
+  const [error, reset] = useErrorBoundary((e) => console.error(e));
+  if (!error) return children;
+  return html`<div class="content-inner"><${Empty} icon="alert" title=${t('app.crash')} text=${String(error.message || error)}>
+    <button class="btn" onClick=${() => { reset(); ctx.go({ view: 'feed' }); }}>${t('nav.feed')}</button>
+  <//></div>`;
 }
 
 // ===========================================================================
 // Vue « Nouveautés »
 // ===========================================================================
 const FEED_FILTERS = ['all', 'files', 'activities', 'announcement', 'grade', 'notification'];
+const FEED_PAGE = 40;
 function matchFilter(item, f) {
   if (f === 'all') return true;
   if (f === 'files') return ['new_files', 'updated_files'].includes(item.type) || (item.type === 'new_module' && ['resource', 'folder'].includes(item.modname));
@@ -450,53 +573,63 @@ function matchFilter(item, f) {
   return item.type === f;
 }
 
+function describe(item) {
+  const n = (item.files || []).length;
+  switch (item.type) {
+    case 'new_module': return [modInfo(item.modname).icon, newLabel(item.modname)];
+    case 'new_files': return [item.modname === 'folder' ? 'folder' : 'file', t('feed.newFiles', n)];
+    case 'updated_files': return ['refresh', t('feed.updatedFiles', n)];
+    case 'announcement': return ['megaphone', t('feed.announcement', isolate(item.author))];
+    case 'grade': return ['award', item.grade ? t('feed.grade') : t('feed.feedback')];
+    default: return ['bell', t('feed.notification')];
+  }
+}
+
+const Grade = ({ grade, max }) => html`<span dir="ltr"><span class="grade-big"><bdi>${grade}</bdi></span>${max ? html`<span class="muted"> / ${Number(max)}</span>` : null}</span>`;
+
 function FeedItem({ item, ctx }) {
   const course = ctx.course(item.courseId);
-  const c = course ? ctx.color(course.id) : '#8a91a3';
-  let icon = 'sparkles';
-  let verb = '';
-  if (item.type === 'new_module') { icon = modInfo(item.modname).icon; verb = newLabel(item.modname); }
-  if (item.type === 'new_files') { icon = item.modname === 'folder' ? 'folder' : 'file'; verb = t('feed.newFiles', item.files.length); }
-  if (item.type === 'updated_files') { icon = 'refresh'; verb = t('feed.updatedFiles', item.files.length); }
-  if (item.type === 'announcement') { icon = 'megaphone'; verb = t('feed.announcement', item.author); }
-  if (item.type === 'grade') { icon = 'award'; verb = t('feed.grade'); }
-  if (item.type === 'notification') { icon = 'bell'; verb = t('feed.notification'); }
+  const [icon, label] = describe(item);
+  const files = item.files || [];
+  const realFiles = files.filter((f) => !isLink(f));
+  const read = () => { if (!item.read) ctx.markRead([item.id]); };
+
+  // Comme dans une boîte mail : lu quand la souris y reste un moment (et non quand elle ne fait que passer)
+  const timer = useRef(0);
+  const leave = () => clearTimeout(timer.current);
+  const enter = (e) => { leave(); if (e.pointerType === 'mouse' && !item.read) timer.current = setTimeout(read, 2500); };
+  useEffect(() => leave, []);
 
   const open = () => {
-    ctx.markRead([item.id]);
-    if (item.type === 'announcement') return ctx.showAnnouncement(item.courseId, item.announcementId);
+    read();
+    if (item.type === 'announcement') return ctx.showAnnouncement(item.courseId, item.announcementId, item);
+    if (item.type === 'notification') return item.url && ctx.openInMoodle(item.url);
     if (item.type === 'grade') return ctx.go({ view: 'course', courseId: item.courseId, tab: 'grades' });
-    if (item.type === 'notification') return item.url && api.openInMoodle(item.url);
-    if (item.moduleId) return ctx.go({ view: 'course', courseId: item.courseId, highlight: item.moduleId });
+    return ctx.go({ view: 'course', courseId: item.courseId, highlight: item.moduleId, fresh: { id: item.moduleId, files: files.map((f) => f.path) } });
   };
-  const files = item.files || [];
-  const realFiles = files.filter((f) => f.type !== 'url');
 
   return html`
-    <article class=${'card feed-item' + (item.read ? '' : ' unread')} style=${{ '--c': c }} onMouseEnter=${() => !item.read && ctx.markReadSoon(item.id)}>
+    <article class=${'card feed-item' + (item.read ? '' : ' unread')} style=${{ '--c': course ? ctx.color(course.id) : '#8a91a3' }} onPointerEnter=${enter} onPointerLeave=${leave}>
       <div class="feed-icon"><${Icon} name=${icon} /></div>
       <div class="grow">
         <div class="feed-head">
-          <span style=${{ fontWeight: 600, color: 'var(--text)' }}>${verb}</span>
-          ${course && html`<${CoursePill} course=${course} ctx=${ctx} />`}
-          ${item.sectionName && html`<span class="ellipsis" style=${{ maxWidth: '260px' }}>· ${item.sectionName}</span>`}
-          <span class="faint">· ${fmtRelative(item.time)}</span>
+          <span class="feed-verb">${label}</span>
+          <${CoursePill} course=${course} ctx=${ctx} />
+          ${item.sectionName && html`<span class="ellipsis feed-section" dir="auto">${item.sectionName}</span>`}
+          <span class="faint nowrap">${fmtRelative(item.time)}</span>
         </div>
-        <h3 class="feed-title" onClick=${open}>${item.title}</h3>
-        ${item.type === 'grade' && html`<div class="row" style=${{ marginTop: '4px' }}><span class="grade-big">${item.grade}</span>${item.max ? html`<span class="muted">/ ${Number(item.max)}</span>` : null}</div>`}
-        ${item.text && html`<p class="feed-text">${item.text}</p>`}
-        ${files.length > 0 && html`
-          <div class="files">
-            ${files.slice(0, 6).map((f) => html`<${FileRow} f=${f} ctx=${ctx} />`)}
-            ${files.length > 6 && html`<div class="faint small">${t('feed.moreFiles', files.length - 6)}</div>`}
-          </div>`}
+        <h3 class="feed-title" dir="auto" ...${press(open)}>${item.title}</h3>
+        ${item.type === 'grade' && item.grade && html`<div style=${{ marginTop: '4px' }}><${Grade} grade=${item.grade} max=${item.max} /></div>`}
+        ${item.text && html`<p class="feed-text" dir="auto">${preview(item.text)}</p>`}
+        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} onUse=${read} kept=${'feed:all:' + item.id} />`}
         <div class="feed-actions">
-          ${CAN_BULK && realFiles.length > 1 && html`<button class="btn sm" onClick=${() => ctx.saveMany(realFiles, item.title)}><${Icon} name="download" cls="sm" /> ${t('common.downloadAll')}</button>`}
-          ${item.url && item.type !== 'notification' && html`<button class="btn sm ghost" onClick=${() => { ctx.markRead([item.id]); api.openInMoodle(item.url); }}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>`}
+          ${CAN_BULK && realFiles.length > 1 && html`<button class="btn sm" onClick=${() => { read(); ctx.saveMany(realFiles.map((f) => [f]), item.title); }}><${Icon} name="download" cls="sm" /> ${t('common.downloadAll')}</button>`}
+          ${item.type === 'announcement' && html`<button class="btn sm ghost" onClick=${open}><${Icon} name="eye" cls="sm" /> ${t('feed.readMore')}</button>`}
           ${item.type === 'notification' && item.url && html`<button class="btn sm ghost" onClick=${open}><${Icon} name="external" cls="sm" /> ${t('feed.see')}</button>`}
+          ${item.type !== 'notification' && item.url && html`<button class="btn sm ghost" onClick=${() => { read(); ctx.openInMoodle(item.url); }}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>`}
           ${item.read
             ? html`<button class="btn sm ghost" onClick=${() => ctx.markUnread(item.id)}>${t('feed.markUnread')}</button>`
-            : html`<button class="btn sm ghost" onClick=${() => ctx.markRead([item.id])}><${Icon} name="check" cls="sm" /> ${t('feed.markRead')}</button>`}
+            : html`<button class="btn sm ghost" onClick=${read}><${Icon} name="check" cls="sm" /> ${t('feed.markRead')}</button>`}
         </div>
       </div>
     </article>`;
@@ -505,113 +638,116 @@ function FeedItem({ item, ctx }) {
 function DeadlineCard({ d, ctx }) {
   const cd = countdown(d.time);
   return html`
-    <button class="deadline-card" style=${{ '--c': ctx.color(d.courseId) }} onClick=${() => d.url && api.openInMoodle(d.url)}>
+    <button class="deadline-card" style=${{ '--c': ctx.color(d.courseId) }} onClick=${() => d.url && ctx.openInMoodle(d.url)}>
       <div class=${'countdown ' + cd.cls}>${cd.text}</div>
-      <div style=${{ fontWeight: 620 }} class="ellipsis">${d.name}</div>
-      <div class="row small muted"><${Icon} name=${modInfo(d.modname).icon} cls="sm" /><span class="ellipsis">${ctx.course(d.courseId)?.fullname || d.courseName}</span></div>
+      <div style=${{ fontWeight: 620 }} class="clamp" dir="auto" title=${d.name}>${d.name}</div>
+      <div class="row small muted"><${Icon} name=${modInfo(d.modname).icon} cls="sm" /><span class="ellipsis grow" dir="auto">${courseName(ctx.course(d.courseId)) || d.courseName}</span></div>
       <div class="faint small">${at(d.time)}</div>
     </button>`;
 }
 
-function FeedView({ ctx, data, feed, counts }) {
-  const [filter, setFilter] = useState('all');
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const items = feed.filter((i) => matchFilter(i, filter) && (!unreadOnly || !i.read));
+const Stat = ({ icon, tone, value, label, onClick }) => html`
+  <button class="stat" onClick=${onClick}>
+    <div class="stat-icon" style=${{ background: `var(--${tone}-soft)`, color: tone === 'accent' ? 'var(--accent-text)' : `var(--${tone})` }}><${Icon} name=${icon} /></div>
+    <div><div class="stat-value">${value}</div><div class="stat-label">${label}</div></div>
+  </button>`;
+
+function FeedView({ ctx, state, counts }) {
+  const { data, feed } = state;
+  const [filter, setFilter] = useKept('feed:filter', 'all');
+  const [unreadOnly, setUnreadOnly] = useKept('feed:unreadOnly', false);
+  const [limit, setLimit] = useKept('feed:limit', FEED_PAGE);
+  // « Non lues seulement » : ce qu'on vient de lire reste en place, sinon la liste bouge pendant la lecture
+  const justRead = useRef(new Set());
+  const list = useRef(null);
+  const show = (f, only) => { justRead.current.clear(); setLimit(FEED_PAGE); setFilter(f); setUnreadOnly(only); };
+  const showAndScroll = (f, only) => { show(f, only); list.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const items = feed.filter((i) => {
+    if (!i.read) justRead.current.add(i.id);
+    return matchFilter(i, filter) && (!unreadOnly || !i.read || justRead.current.has(i.id));
+  });
   const groups = [];
-  for (const it of items) {
+  for (const it of items.slice(0, limit)) {
     const label = dayLabel(it.time);
     if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, items: [] });
     groups[groups.length - 1].items.push(it);
   }
-  const upcoming = (data?.deadlines || []).filter((d) => d.time > nowS() - 86400 * 2).sort((a, b) => a.time - b.time).slice(0, 4);
-  const weekAgo = nowS() - 7 * 86400;
-  const filesThisWeek = feed.filter((i) => i.time > weekAgo && i.files).reduce((n, i) => n + i.files.length, 0);
+  const now = nowS();
+  const upcoming = (data.deadlines || []).filter((d) => d.time > now - 2 * DAY).sort((a, b) => a.time - b.time).slice(0, 4);
+  const filesThisWeek = sum(feed.filter((i) => i.time > now - 7 * DAY && (i.type === 'new_files' || i.type === 'new_module')), (i) => (i.files || []).filter((f) => !isLink(f)).length);
   const hour = new Date().getHours();
-  const hello = hour < 5 || hour >= 18 ? t('feed.hello.evening') : t('feed.hello.morning');
 
   return html`
     <div class="content-inner">
-      <p class="hello">${hello} ${data?.site?.user?.firstname || ''} 👋</p>
+      <p class="hello">${t(hour < 5 || hour >= 18 ? 'feed.hello.evening' : 'feed.hello.morning')} <bdi>${data.site?.user?.firstname || ''}</bdi> 👋</p>
       <div class="muted">${counts.unread ? t('feed.unreadSummary', counts.unread) : t('feed.upToDate')}</div>
+      <div class="faint small mobile-only">${t('top.synced', fmtRelative(state.lastSync))}</div>
       <div class="stats">
-        <button class="stat" onClick=${() => { setFilter('all'); setUnreadOnly(true); }}>
-          <div class="stat-icon" style=${{ background: 'var(--accent-soft)', color: 'var(--accent-text)' }}><${Icon} name="sparkles" /></div>
-          <div><div class="stat-value">${counts.unread}</div><div class="stat-label">${t('stat.unread')}</div></div>
-        </button>
-        <button class="stat" onClick=${() => ctx.go({ view: 'deadlines' })}>
-          <div class="stat-icon" style=${{ background: 'var(--danger-soft)', color: 'var(--danger)' }}><${Icon} name="clock" /></div>
-          <div><div class="stat-value">${counts.week}</div><div class="stat-label">${t('stat.week')}</div></div>
-        </button>
-        <button class="stat" onClick=${() => setFilter('files')}>
-          <div class="stat-icon" style=${{ background: 'var(--warn-soft)', color: 'var(--warn)' }}><${Icon} name="folder" /></div>
-          <div><div class="stat-value">${filesThisWeek}</div><div class="stat-label">${t('stat.files')}</div></div>
-        </button>
-        <button class="stat" onClick=${() => ctx.go({ view: 'courses' })}>
-          <div class="stat-icon" style=${{ background: 'var(--ok-soft)', color: 'var(--ok)' }}><${Icon} name="book" /></div>
-          <div><div class="stat-value">${data?.courses?.length || 0}</div><div class="stat-label">${t('stat.courses')}</div></div>
-        </button>
+        <${Stat} icon="sparkles" tone="accent" value=${counts.unread} label=${t('stat.unread')} onClick=${() => showAndScroll('all', true)} />
+        <${Stat} icon="clock" tone="danger" value=${counts.week} label=${t('stat.week')} onClick=${() => ctx.go({ view: 'deadlines' })} />
+        <${Stat} icon="folder" tone="warn" value=${filesThisWeek} label=${t('stat.files')} onClick=${() => showAndScroll('files', false)} />
+        <${Stat} icon="book" tone="ok" value=${data.courses.length} label=${t('stat.courses')} onClick=${() => ctx.go({ view: 'courses' })} />
       </div>
 
       ${upcoming.length > 0 && html`
         <div class="section-title"><${Icon} name="calendar" /><h2>${t('feed.upcoming')}</h2><button class="btn ghost sm" style=${{ marginInlineStart: 'auto' }} onClick=${() => ctx.go({ view: 'deadlines' })}>${t('feed.seeAll')} <${Icon} name="chevron" cls="sm flip-rtl" /></button></div>
-        <div class="deadline-strip">${upcoming.map((d) => html`<${DeadlineCard} d=${d} ctx=${ctx} />`)}</div>`}
+        <div class="deadline-strip">${upcoming.map((d) => html`<${DeadlineCard} key=${d.id} d=${d} ctx=${ctx} />`)}</div>`}
 
-      <div class="section-title"><${Icon} name="sparkles" /><h2>${t('feed.title')}</h2></div>
+      <div class="section-title" ref=${list}><${Icon} name="sparkles" /><h2>${t('feed.title')}</h2></div>
       <div class="toolbar">
-        ${FEED_FILTERS.map((k) => html`<button class=${'chip' + (filter === k ? ' active' : '')} onClick=${() => setFilter(k)}>${t('feed.filter.' + k)}</button>`)}
+        ${FEED_FILTERS.map((k) => html`<button class=${'chip' + (filter === k ? ' active' : '')} onClick=${() => show(k, unreadOnly)}>${t('feed.filter.' + k)}</button>`)}
         <span class="grow"></span>
-        <label class="row small muted" style=${{ cursor: 'pointer' }}><${Switch} on=${unreadOnly} onChange=${setUnreadOnly} /> ${t('feed.unreadOnly')}</label>
-        <button class="btn sm" onClick=${() => ctx.markRead('all')} disabled=${!counts.unread}><${Icon} name="checkAll" cls="sm" /> ${t('feed.markAllRead')}</button>
+        <label class="row small muted" style=${{ cursor: 'pointer' }}><${Switch} on=${unreadOnly} onChange=${(on) => show(filter, on)} /> ${t('feed.unreadOnly')}</label>
+        <button class="btn sm" onClick=${() => { justRead.current.clear(); ctx.markRead('all'); }} disabled=${!counts.unread}><${Icon} name="checkAll" cls="sm" /> ${t('feed.markAllRead')}</button>
       </div>
       ${groups.length === 0
         ? html`<${Empty} icon="inbox" title=${t('feed.empty')} text=${feed.length ? t('feed.emptyFilter') : t('feed.emptyAll')} />`
-        : groups.map((g) => html`<div><div class="day-label">${g.label}</div>${g.items.map((it) => html`<${FeedItem} key=${it.id} item=${it} ctx=${ctx} />`)}</div>`)}
+        : groups.map((g) => html`<div key=${g.label}><div class="day-label">${g.label}</div>${g.items.map((it) => html`<${FeedItem} key=${it.id} item=${it} ctx=${ctx} />`)}</div>`)}
+      ${items.length > limit && html`<${More} left=${items.length - limit} onMore=${() => setLimit(limit + FEED_PAGE)} />`}
     </div>`;
 }
 
 // ===========================================================================
 // Vue « Échéances »
 // ===========================================================================
-function DeadlinesView({ ctx, data }) {
+function DeadlinesView({ ctx, state }) {
   const now = nowS();
-  const list = [...(data?.deadlines || [])].sort((a, b) => a.time - b.time);
-  const today = startOfDay(now);
-  const buckets = [
-    [t('dl.overdue'), (d) => d.time < now, 'danger'],
-    [t('dl.today'), (d) => d.time >= now && d.time < today + 86400, 'danger'],
-    [t('dl.tomorrow'), (d) => d.time >= today + 86400 && d.time < today + 2 * 86400, 'warn'],
-    [t('dl.week'), (d) => d.time >= today + 2 * 86400 && d.time < today + 7 * 86400, 'warn'],
-    [t('dl.later'), (d) => d.time >= today + 7 * 86400, 'ok'],
-  ];
+  const list = [...(state.data.deadlines || [])].sort((a, b) => a.time - b.time);
   if (!list.length) return html`<div class="content-inner"><${Empty} icon="calendar" title=${t('dl.none')} text=${t('dl.noneText')} /></div>`;
+  const bucket = (d) => {
+    if (d.time < now) return 'overdue';
+    const days = dayDiff(d.time, now);
+    return days === 0 ? 'today' : days === 1 ? 'tomorrow' : days < 7 ? 'week' : 'later';
+  };
   return html`
     <div class="content-inner">
-      ${buckets.map(([label, test, tone]) => {
-        const items = list.filter(test);
+      ${[['overdue', 'danger'], ['today', 'danger'], ['tomorrow', 'warn'], ['week', 'warn'], ['later', 'ok']].map(([key, tone]) => {
+        const items = list.filter((d) => bucket(d) === key);
         if (!items.length) return null;
         return html`
-          <div class="timeline-group">
-            <h3><span class=${'pill ' + tone}>${items.length}</span> ${label}</h3>
+          <div class="timeline-group" key=${key}>
+            <h3><span class=${'pill ' + tone}>${items.length}</span> ${t('dl.' + key)}</h3>
             <div class="card">
               ${items.map((d) => {
-                const cd = countdown(d.time);
+                const cd = countdown(d.time, now);
+                const info = modInfo(d.modname);
                 const course = ctx.course(d.courseId);
                 return html`
-                  <div class="deadline-row">
+                  <div class="deadline-row" key=${d.id}>
                     <div class="date-box" style=${{ borderInlineStart: `4px solid ${ctx.color(d.courseId)}` }}>
                       <div class="d">${new Date(d.time * 1000).getDate()}</div>
                       <div class="m">${fmtDate(d.time, { month: 'short' }).replace('.', '')}</div>
                     </div>
                     <div class="grow">
-                      <div style=${{ fontWeight: 640 }}>${d.name}</div>
-                      <div class="row small muted" style=${{ flexWrap: 'wrap' }}>
-                        <${Icon} name=${modInfo(d.modname).icon} cls="sm" /> ${modInfo(d.modname).label}
-                        ${course ? html`<${CoursePill} course=${course} ctx=${ctx} />` : html`<span>${d.courseName}</span>`}
-                        <span>· ${at(d.time)}</span>
+                      <div class="deadline-name" dir="auto">${d.name}</div>
+                      <div class="row small muted wrap">
+                        <span class="row nowrap"><${Icon} name=${info.icon} cls="sm" /> ${info.label}</span>
+                        ${course ? html`<${CoursePill} course=${course} ctx=${ctx} />` : html`<span dir="auto">${d.courseName}</span>`}
+                        <span class="nowrap">${at(d.time, now)}</span>
                       </div>
                     </div>
-                    <div class=${'countdown ' + cd.cls} style=${{ textAlign: 'end', minWidth: '130px' }}>${cd.text}</div>
-                    ${d.url && html`<button class="btn sm" onClick=${() => api.openInMoodle(d.url)}>${d.actionName || t('common.open')} <${Icon} name="external" cls="sm" /></button>`}
+                    <div class=${'countdown ' + cd.cls}>${cd.text}</div>
+                    ${d.url && html`<button class="btn sm" title=${d.actionName} onClick=${() => ctx.openInMoodle(d.url)}>${t('common.open')} <${Icon} name="external" cls="sm" /></button>`}
                   </div>`;
               })}
             </div>
@@ -623,41 +759,43 @@ function DeadlinesView({ ctx, data }) {
 // ===========================================================================
 // Vue « Mes cours »
 // ===========================================================================
-function CoursesView({ ctx, data, counts }) {
-  const [q, setQ] = useState('');
-  const courses = [...(data?.courses || [])]
-    .filter((c) => !q || normalize(c.fullname + ' ' + c.shortname).includes(normalize(q)))
-    .sort((a, b) => (b.favourite - a.favourite) || b.lastaccess - a.lastaccess);
+function CoursesView({ ctx, state, counts }) {
+  const [q, setQ] = useKept('courses:q', '');
+  const words = normalize(q).split(' ');
+  const courses = ctx.courses.filter((c) => { const name = normalize(`${c.fullname} ${c.shortname}`); return words.every((w) => name.includes(w)); });
   return html`
     <div class="content-inner">
-      <div class="toolbar"><input class="input" style=${{ maxWidth: '340px' }} placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
-      <div class="course-grid">
-        ${courses.map((c) => {
-          const color = ctx.color(c.id);
-          const files = c.sections.reduce((n, s) => n + s.modules.reduce((k, m) => k + m.files.length, 0), 0);
-          const next = (data.deadlines || []).filter((d) => d.courseId === c.id && d.time > nowS()).sort((a, b) => a.time - b.time)[0];
-          return html`
-            <div class="card course-card" onClick=${() => ctx.go({ view: 'course', courseId: c.id })}>
-              <div class="course-cover" style=${{ background: cover(color) }}>
-                <div class="cover-pattern"></div>
-                <div class="row" style=${{ position: 'relative' }}>
-                  <span class="course-code">${c.shortname}</span>
-                  <span class="grow"></span>
-                  ${c.favourite && html`<${Icon} name="star" cls="sm" />`}
-                  ${counts.byCourse[c.id] ? html`<span class="badge" style=${{ background: 'white', color }}>${t('courses.newBadge', counts.byCourse[c.id])}</span>` : null}
-                </div>
-              </div>
-              <div class="course-body">
-                <div class="course-name">${c.fullname}</div>
-                ${c.progress !== null && html`<div><div class="row small muted"><span class="grow">${t('courses.progress')}</span><span>${c.progress} %</span></div><div class="progress" style=${{ '--c': color }}><div style=${{ width: c.progress + '%' }}></div></div></div>`}
-                <div class="row small muted" style=${{ marginTop: 'auto', flexWrap: 'wrap' }}>
-                  <span class="row"><${Icon} name="files" cls="sm" /> ${t('courses.files', files)}</span>
-                  ${c.courseGrade && html`<span class="row">· <${Icon} name="award" cls="sm" /> ${c.courseGrade}</span>`}
-                </div>
-                ${next && html`<div class=${'small countdown ' + countdown(next.time).cls}><${Icon} name="clock" cls="sm" /> ${next.name} — ${countdown(next.time).text.toLowerCase()}</div>`}
-              </div>
-            </div>`;
-        })}
+      <div class="toolbar filters"><input class="input" type="search" placeholder=${t('courses.filter')} value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
+      ${!courses.length && html`<${Empty} icon="book" title=${t(state.data.courses.length ? 'courses.none' : 'courses.empty')} text=${t(state.data.courses.length ? 'courses.noneText' : 'courses.emptyText')} />`}
+      <div class="course-grid">${courses.map((c) => html`<${CourseCard} key=${c.id} c=${c} ctx=${ctx} state=${state} news=${counts.byCourse[c.id]} />`)}</div>
+    </div>`;
+}
+
+function CourseCard({ c, ctx, state, news }) {
+  const color = ctx.color(c.id);
+  const code = courseCode(c);
+  const now = nowS();
+  const next = (state.data.deadlines || []).filter((d) => d.courseId === c.id && d.time > now).sort((a, b) => a.time - b.time)[0];
+  const cd = next && countdown(next.time, now);
+  return html`
+    <div class="card course-card" title=${c.fullname} ...${press(() => ctx.go({ view: 'course', courseId: c.id }))}>
+      <div class="course-cover" style=${{ background: cover(color) }}>
+        <div class="cover-pattern"></div>
+        <div class="row" style=${{ position: 'relative' }}>
+          ${code && html`<span class="course-code">${code}</span>`}
+          <span class="grow"></span>
+          ${c.favourite && html`<${Icon} name="star" cls="sm" />`}
+          ${news ? html`<span class="badge" style=${{ background: 'white', color }}>${t('courses.newBadge', news)}</span>` : null}
+        </div>
+      </div>
+      <div class="course-body">
+        <div class="course-name" dir="auto">${courseName(c)}</div>
+        ${c.progress !== null && html`<div><div class="row small muted"><span class="grow">${t('courses.progress')}</span><span>${fmtPercent(c.progress)}</span></div><div class="progress" style=${{ '--c': color }}><div style=${{ width: c.progress + '%' }}></div></div></div>`}
+        <div class="row small muted wrap" style=${{ marginTop: 'auto' }}>
+          <span class="row"><${Icon} name="files" cls="sm" /> ${t('courses.files', ctx.fileCount(c.id))}</span>
+          ${c.courseGrade && html`<span class="row"><${Icon} name="award" cls="sm" /> <bdi>${c.courseGrade}</bdi></span>`}
+        </div>
+        ${next && html`<div class=${'small countdown row ' + cd.cls}><${Icon} name="clock" cls="sm" /> <span class="ellipsis"><bdi>${next.name}</bdi></span> <span class="nowrap">${cd.text}</span></div>`}
       </div>
     </div>`;
 }
@@ -665,122 +803,185 @@ function CoursesView({ ctx, data, counts }) {
 // ===========================================================================
 // Vue d'un cours
 // ===========================================================================
-function ModuleRow({ m, ctx, isNew }) {
+const isModuleFile = (m) => m.modname === 'resource' && m.files.length === 1; // une activité « fichier » = un seul fichier : on l'ouvre directement
+
+function ModuleRow({ m, ctx, counts, kept: name }) {
   const info = modInfo(m.modname);
-  const open = () => {
-    ctx.markModuleRead(m.id);
-    if (m.modname === 'resource' && m.files.length === 1) return ctx.openFile(m.files[0]);
-    if (m.modname === 'url' && m.files[0]) return api.openExternal(m.files[0].url);
-    if (m.url) api.openInMoodle(m.url);
-  };
-  const showFiles = m.files.length > 0 && !(m.modname === 'resource' && m.files.length === 1) && m.modname !== 'url';
+  const isNew = counts.newModules.has(m.id);
+  const file = isModuleFile(m) ? m.files[0] : null;
+  const link = m.modname === 'url' && m.files[0] ? m.files[0].url : null;
+  const used = () => ctx.markModuleRead(m.id);
+  const inMoodle = m.url ? () => { used(); ctx.openInMoodle(m.url); } : null;
+  const open = file ? () => { used(); ctx.openFile(file); } : link ? () => { used(); ctx.openLink(link); } : inMoodle;
+  const files = file || link ? [] : m.files;
   return html`
     <div class=${'module' + (isNew ? ' is-new' : '')} id=${'mod-' + m.id}>
-      <div class="mod-icon" style=${{ background: `color-mix(in srgb, ${info.color} 15%, transparent)`, color: info.color }}><${Icon} name=${info.icon} /></div>
+      <div class=${'mod-icon' + (open ? ' clickable' : '')} onClick=${open} style=${{ background: `color-mix(in srgb, ${info.color} 15%, transparent)`, color: info.color }}><${Icon} name=${info.icon} /></div>
       <div class="grow">
-        <div class="row" style=${{ flexWrap: 'wrap' }}>
-          <span class="module-name" onClick=${open}>${m.name}</span>
-          ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
-          ${!m.visible && html`<span class="pill"><${Icon} name="lock" cls="sm" /> ${t('module.restricted')}</span>`}
-          ${m.completion === 1 || m.completion === 2 ? html`<span class="pill ok"><${Icon} name="check" cls="sm" /> ${t('module.done')}</span>` : null}
+        <div class="module-head">
+          <div class="row wrap">
+            <span class=${'module-name' + (open ? '' : ' plain')} dir="auto" ...${open ? press(open) : {}}>${m.name}</span>
+            ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
+            ${!m.visible && html`<span class="pill"><${Icon} name="lock" cls="sm" /> ${t('module.restricted')}</span>`}
+            ${m.completion === 1 || m.completion === 2 ? html`<span class="pill ok"><${Icon} name="check" cls="sm" /> ${t('module.done')}</span>` : null}
+          </div>
+          <div class="faint small">
+            <${Meta} items=${[
+              info.label,
+              file && extOf(file.name).toUpperCase(),
+              file && fmtSize(file.size),
+              m.modname === 'folder' && t('courses.files', m.files.length),
+              link && prettyUrl(link).split(/[/?]/)[0],
+              ...m.dates.map((d) => html`<span style=${{ display: 'inline-block' }}><bdi>${d.label}</bdi> : <bdi>${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}</bdi></span>`),
+            ]} />
+          </div>
         </div>
-        <div class="faint small">
-          ${info.label}
-          ${m.modname === 'resource' && m.files[0] ? ` · ${extOf(m.files[0].name).toUpperCase()} · ${fmtSize(m.files[0].size)}` : ''}
-          ${m.modname === 'folder' ? ` · ${t('courses.files', m.files.length)}` : ''}
-          ${m.dates.map((d) => ` · ${d.label} ${fmtDate(d.time, { day: 'numeric', month: 'short' })} ${fmtTime(d.time)}`).join('')}
-        </div>
-        ${m.description && html`<div class="muted small" style=${{ marginTop: '4px' }}>${m.description}</div>`}
-        ${m.availability && html`<div class="small" style=${{ color: 'var(--warn)', marginTop: '4px' }}>${m.availability}</div>`}
-        ${showFiles && html`<div class="files">${m.files.map((f) => html`<${FileRow} f=${f} ctx=${ctx} />`)}</div>`}
+        ${(m.description || m.links) && html`<${RichText} text=${m.description} links=${m.links} ctx=${ctx} cls="align muted small" />`}
+        ${m.images && html`<${FileList} files=${m.images} ctx=${ctx} />`}
+        ${m.availability && html`<div class="small align warn-text" dir="auto">${m.availability}</div>`}
+        ${files.length > 0 && html`<${FileList} files=${files} ctx=${ctx} isNew=${(f) => counts.newFiles.has(`${m.id}:${f.path}`)} onUse=${used} kept=${`${name}:all:${m.id}`} />`}
       </div>
       <div class="row">
-        ${CAN_BULK && m.modname === 'folder' && m.files.length > 1 && html`<button class="btn sm ghost" title=${t('common.downloadAll')} onClick=${() => ctx.saveMany(m.files, m.name)}><${Icon} name="download" cls="sm" /></button>`}
-        ${m.modname === 'resource' && m.files.length === 1 && html`<button class="btn sm ghost" title=${t('common.saveAs')} onClick=${() => ctx.saveFile(m.files[0])}><${Icon} name="download" cls="sm" /></button>`}
-        ${m.url && html`<button class="btn sm ghost" title=${t('common.openInMoodle')} onClick=${() => { ctx.markModuleRead(m.id); api.openInMoodle(m.url); }}><${Icon} name="external" cls="sm" /></button>`}
+        ${CAN_BULK && files.length > 1 && html`<button class="btn sm ghost icon-only" title=${t('common.downloadAll')} onClick=${() => { used(); ctx.saveMany(files.map((f) => [f]), m.name); }}><${Icon} name="download" cls="sm" /></button>`}
+        ${file && html`<button class="btn sm ghost icon-only" title=${t('common.saveAs')} onClick=${() => { used(); ctx.saveFile(file); }}><${Icon} name="download" cls="sm" /></button>`}
+        ${inMoodle && html`<button class="btn sm ghost icon-only" title=${t('common.openInMoodle')} onClick=${inMoodle}><${Icon} name="external" cls="sm" /></button>`}
       </div>
     </div>`;
 }
 
-function FilesTable({ rows, ctx, showCourse }) {
-  const [sort, setSort] = useState({ key: 'time', dir: -1 });
-  const sorted = [...rows].sort((a, b) => {
-    const k = sort.key;
-    const va = k === 'name' ? normalize(a.f.name) : k === 'size' ? a.f.size : k === 'course' ? normalize(a.course?.fullname) : a.f.time;
-    const vb = k === 'name' ? normalize(b.f.name) : k === 'size' ? b.f.size : k === 'course' ? normalize(b.course?.fullname) : b.f.time;
-    return (va > vb ? 1 : va < vb ? -1 : 0) * sort.dir;
-  });
-  const Th = ({ k, label }) => html`<th onClick=${() => setSort({ key: k, dir: sort.key === k ? -sort.dir : k === 'name' || k === 'course' ? 1 : -1 })}>${label}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`;
-  if (!rows.length) return html`<${Empty} icon="files" title=${t('files.none')} text=${t('files.noneText')} />`;
-  return html`
-    <div class="card" style=${{ overflow: 'hidden' }}>
-      <table class="files-table">
-        <thead><tr><${Th} k="name" label=${t('files.name')} />${showCourse && html`<${Th} k="course" label=${t('files.course')} />`}<th>${t('files.location')}</th><${Th} k="size" label=${t('files.size')} /><${Th} k="time" label=${t('files.modified')} /><th></th></tr></thead>
-        <tbody>
-          ${sorted.slice(0, 400).map(({ f, m, s, course, isNew }) => html`
-            <tr>
-              <td>
-                <div class="row">
-                  <div class="file-ext" style=${{ background: extColor(extOf(f.name)), width: '30px', height: '30px', fontSize: '9px' }}>${(extOf(f.name) || '?').slice(0, 4).toUpperCase()}</div>
-                  <span class="file-name ellipsis" style=${{ maxWidth: '340px' }} title=${f.name} onClick=${() => ctx.openFile(f)}>${f.name}</span>
-                  ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
-                </div>
-              </td>
-              ${showCourse && html`<td><${CoursePill} course=${course} ctx=${ctx} /></td>`}
-              <td class="small muted"><div class="ellipsis" style=${{ maxWidth: '260px' }} title=${s.name + ' › ' + m.name}>${m.name}</div></td>
-              <td class="small muted" style=${{ whiteSpace: 'nowrap' }}>${fmtSize(f.size)}</td>
-              <td class="small muted" style=${{ whiteSpace: 'nowrap' }}>${f.time ? fmtDate(f.time) : ''}</td>
-              <td style=${{ whiteSpace: 'nowrap', textAlign: 'end' }}>
-                <button class="btn ghost sm icon-only" title=${t('common.open')} onClick=${() => ctx.openFile(f)}><${Icon} name="eye" cls="sm" /></button>
-                <button class="btn ghost sm icon-only" title=${t('common.saveAs')} onClick=${() => ctx.saveFile(f)}><${Icon} name="download" cls="sm" /></button>
-              </td>
-            </tr>`)}
-        </tbody>
-      </table>
-      ${sorted.length > 400 && html`<div class="faint small" style=${{ padding: '10px 14px' }}>${t('files.more', sorted.length - 400)}</div>`}
-    </div>`;
-}
+/** Texte (consignes, lien de visioconférence…) placé par l'enseignant entre deux activités. */
+const SectionText = ({ l, ctx }) => html`
+  <div class="module module-text" id=${'mod-' + l.id}>
+    <div class="grow">
+      ${(l.text || l.links) && html`<${RichText} text=${l.text} links=${l.links} ctx=${ctx} cls="align small" />`}
+      ${l.images && html`<${FileList} files=${l.images} ctx=${ctx} />`}
+    </div>
+  </div>`;
 
-function collectFiles(courses, newModules) {
+/** Une section sans rien à montrer n'est pas affichée. */
+const hasContent = (s) => !!(s.modules.length || s.summary || s.links || s.images || s.labels || s.availability);
+
+/** Tous les fichiers des cours : [{ f, m, s, course, text }] */
+function collectFiles(courses) {
   const rows = [];
   for (const course of courses) for (const s of course.sections) for (const m of s.modules) for (const f of m.files) {
-    if (f.type === 'url') continue;
-    rows.push({ f, m, s, course, isNew: newModules.has(m.id) });
+    if (!isLink(f)) rows.push({ f, m, s, course, text: normalize(`${f.name} ${m.name} ${course.fullname}`) });
   }
   return rows;
 }
+const searchFiles = (rows, q) => { const words = normalize(q).split(' ').filter(Boolean); return words.length ? rows.filter((r) => words.every((w) => r.text.includes(w))) : rows; };
 
-function CourseView({ ctx, data, route, counts, feed }) {
-  const course = ctx.course(route.courseId);
-  const [tab, setTab] = useState(route.tab || 'content');
-  const [collapsed, setCollapsed] = useState(() => new Set());
-  const [q, setQ] = useState('');
-  useEffect(() => setTab(route.tab || 'content'), [route.courseId, route.tab]);
+const SORTS = {
+  name: (a, b) => compareText(a.f.name, b.f.name),
+  course: (a, b) => compareText(courseName(a.course), courseName(b.course)),
+  size: (a, b) => a.f.size - b.f.size,
+  time: (a, b) => a.f.time - b.f.time,
+};
+const FILES_PAGE = 100;
+
+/**
+ * Fichiers en tableau. Dans une fenêtre étroite il ne reste que le nom : le reste s'écrit dessous (classes wide-only et
+ * narrow-only), et les boutons de tri des colonnes cachées se rangent à côté de « Nom ».
+ */
+function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
+  const [sort, setSort] = useKept(name + ':sort', { key: 'time', dir: -1 });
+  const [limit, setLimit] = useKept(name + ':limit', FILES_PAGE);
+  const sorted = useMemo(() => [...rows].sort((a, b) => SORTS[sort.key](a, b) * sort.dir || compareText(a.f.name, b.f.name)), [rows, sort]);
+  if (!rows.length) return html`<${Empty} icon="files" title=${t('files.none')} text=${t('files.noneText')} />`;
+  const columns = ['name', showCourse && 'course', 'size', 'time'].filter(Boolean);
+  const sortButton = (k) => {
+    const active = sort.key === k;
+    const dir = active ? -sort.dir : k === 'name' || k === 'course' ? 1 : -1;
+    return html`<button onClick=${() => { setSort({ key: k, dir }); setLimit(FILES_PAGE); }}>${t('files.' + k)}${active ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button>`;
+  };
+  return html`
+    <div class="card files-card">
+      <table class="files-table">
+        <thead><tr>
+          ${columns.map((k) => html`
+            <th class=${'c-' + k} aria-sort=${sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : undefined}>
+              ${sortButton(k)}${k === 'name' && html`<span class="narrow-only">${columns.slice(1).map(sortButton)}</span>`}
+            </th>`)}
+          <th class="c-actions"></th>
+        </tr></thead>
+        <tbody>
+          ${sorted.slice(0, limit).map(({ f, m, s, course }) => {
+            const isNew = counts.newFiles.has(`${m.id}:${f.path}`);
+            const open = () => { ctx.markModuleRead(m.id); ctx.openFile(f); };
+            const place = [m.modname === 'resource' ? s.name : m.name, subfolder(f)].filter(Boolean).join(' › ');
+            const size = fmtSize(f.size);
+            const time = f.time ? fmtDate(f.time) : '';
+            return html`
+              <tr key=${`${m.id}:${f.path}`} onClick=${pressRow(open)}>
+                <td>
+                  <div class="row">
+                    <${FileIcon} f=${f} small />
+                    <div class="grow">
+                      <div class="row">
+                        <div class="file-name" title=${f.name} ...${press(open)}><${FileName} name=${f.name} /></div>
+                        ${isNew && html`<span class="pill new">${t('common.new')}</span>`}
+                      </div>
+                      <div class="faint small ellipsis wide-only" dir="auto" title=${`${s.name} › ${m.name}`}>${place}</div>
+                      <div class="faint small ellipsis narrow-only"><${Meta} items=${[showCourse ? courseTag(course) : place, size, time]} /></div>
+                    </div>
+                  </div>
+                </td>
+                ${showCourse && html`<td class="c-course"><${CoursePill} course=${course} ctx=${ctx} /></td>`}
+                <td class="c-size small muted nowrap"><bdi>${size}</bdi></td>
+                <td class="c-time small muted nowrap">${time}</td>
+                <td class="c-actions">
+                  <button class="btn ghost sm icon-only" title=${t('common.open')} onClick=${open}><${Icon} name="eye" cls="sm" /></button>
+                  <button class="btn ghost sm icon-only" title=${t('common.saveAs')} onClick=${() => { ctx.markModuleRead(m.id); ctx.saveFile(f); }}><${Icon} name="download" cls="sm" /></button>
+                </td>
+              </tr>`;
+          })}
+        </tbody>
+      </table>
+    </div>
+    ${sorted.length > limit && html`<${More} left=${sorted.length - limit} onMore=${() => setLimit(limit + 2 * FILES_PAGE)} />`}`;
+}
+
+/** Partie d'un cours sans rien à montrer : vraiment vide, ou pas reçue de Moodle ('C' contenu, 'A' annonces, 'G' notes). */
+function EmptyPart({ course, part, icon, title, text }) {
+  const missing = course.missing?.includes(part);
+  return html`<${Empty} icon=${missing ? 'alert' : icon} title=${missing ? t('course.missing') : title} text=${missing ? t('course.missingText') : text} />`;
+}
+
+function CourseView({ course, ctx, state, route, counts }) {
+  const key = `course:${course.id}`;
+  const [collapsed, setCollapsed] = useKept(key + ':collapsed', new Set());
+  const [q, setQ] = useKept(key + ':q', '');
+  const tab = route.tab || 'content';
+
+  // Nouveauté touchée dans le fil, ou résultat de recherche : on déplie sa section, on y va et on la montre
   useEffect(() => {
-    if (!route.highlight) return;
-    setTab('content');
-    setTimeout(() => {
-      const el = document.getElementById('mod-' + route.highlight);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent)' }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 2200 });
-      }
+    const target = route.highlight; // numéro d'une activité ou d'un texte, « s12 » pour une section
+    if (!target) return undefined;
+    const section = course.sections.find((s) => target === 's' + s.id || [...s.modules, ...(s.labels || [])].some((x) => x.id === target));
+    if (!section) { ctx.toast(t('course.gone')); return undefined; }
+    if (collapsed.has(section.id)) setCollapsed(new Set([...collapsed].filter((id) => id !== section.id)));
+    const timer = setTimeout(() => {
+      const el = document.getElementById('mod-' + target);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > window.innerHeight / 2 ? 'start' : 'center' });
+      el.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent)' }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 2200 });
     }, 80);
+    return () => clearTimeout(timer);
   }, [route.highlight, route.n]);
 
-  if (!course) return html`<div class="content-inner"><${Empty} title=${t('course.notFound')} text=${t('course.notFoundText')} /></div>`;
   const color = ctx.color(course.id);
-  const fileRows = collectFiles([course], counts.newModules).filter((r) => !q || normalize(r.f.name + ' ' + r.m.name).includes(normalize(q)));
-  const nModules = course.sections.reduce((n, s) => n + s.modules.length, 0);
-  const deadlines = (data.deadlines || []).filter((d) => d.courseId === course.id && d.time > nowS() - 86400);
-  const toggle = (id) => setCollapsed((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const allIds = course.sections.map((s) => s.id);
-
+  const code = courseCode(course);
+  const files = useMemo(() => collectFiles([course]), [course]);
+  const rows = useMemo(() => searchFiles(files, q), [files, q]);
+  const sections = course.sections.filter(hasContent);
+  const texts = (s, after) => (s.labels || []).filter((l) => l.after === after).map((l) => html`<${SectionText} key=${'l' + l.id} l=${l} ctx=${ctx} />`);
+  const deadlines = (state.data.deadlines || []).filter((d) => d.courseId === course.id && d.time > nowS() - 2 * DAY).sort((a, b) => a.time - b.time);
+  const toggle = (id) => { const next = new Set(collapsed); if (!next.delete(id)) next.add(id); setCollapsed(next); };
   const tabs = [
-    ['content', t('course.tab.content'), 'layers', null],
-    ['files', t('course.tab.files'), 'files', fileRows.length],
-    ['announcements', t('course.tab.announcements'), 'megaphone', course.announcements.length || null],
-    ['grades', t('course.tab.grades'), 'award', course.grades.length || null],
+    ['content', t('course.tab.content'), 'layers', 0, course.sections.some((s) => s.modules.some((m) => counts.newModules.has(m.id)))],
+    ['files', t('course.tab.files'), 'files', files.length, files.some(({ f, m }) => counts.newFiles.has(`${m.id}:${f.path}`))],
+    ['announcements', t('course.tab.announcements'), 'megaphone', course.announcements.length, course.announcements.some((a) => counts.newAnnouncements.has(a.id))],
+    ['grades', t('course.tab.grades'), 'award', course.grades.length, course.grades.some((g) => counts.newGrades.has(`${course.id}:${g.id}`))],
   ];
 
   return html`
@@ -788,84 +989,103 @@ function CourseView({ ctx, data, route, counts, feed }) {
       <div class="course-hero" style=${{ background: cover(color) }}>
         <div class="cover-pattern"></div>
         <div class="row" style=${{ position: 'relative' }}>
-          <span class="course-code">${course.shortname}</span>
+          ${code && html`<span class="course-code">${code}</span>`}
           <span class="grow"></span>
-          <button class="btn sm" style=${{ background: 'rgba(255,255,255,.18)', borderColor: 'transparent', color: 'white' }} onClick=${() => api.openInMoodle(`${data.site.url}/course/view.php?id=${course.id}`)}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>
+          <button class="btn sm on-cover" onClick=${() => ctx.openInMoodle(`${state.data.site.url}/course/view.php?id=${course.id}`)}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>
         </div>
-        <h2>${course.fullname}</h2>
+        <h2 dir="auto">${courseName(course)}</h2>
         <div class="hero-meta">
-          <span>${t('course.activities', nModules)}</span>
-          <span>${t('courses.files', fileRows.length)}</span>
-          ${course.progress !== null && html`<span>${t('course.progress', course.progress)}</span>`}
-          ${course.courseGrade && html`<span>${t('course.average', course.courseGrade)}</span>`}
+          <span>${t('course.activities', sum(course.sections, (s) => s.modules.length))}</span>
+          <span>${t('courses.files', files.length)}</span>
+          ${course.progress !== null && html`<span>${t('course.progress', fmtPercent(course.progress))}</span>`}
+          ${course.courseGrade && html`<span>${t('course.total', isolate(course.courseGrade))}</span>`}
           ${counts.byCourse[course.id] ? html`<span><b>${t('course.news', counts.byCourse[course.id])}</b></span>` : null}
         </div>
       </div>
 
-      ${deadlines.length > 0 && html`<div class="deadline-strip" style=${{ marginBottom: '18px' }}>${deadlines.map((d) => html`<${DeadlineCard} d=${d} ctx=${ctx} />`)}</div>`}
+      ${deadlines.length > 0 && html`<div class="deadline-strip" style=${{ marginBottom: '18px' }}>${deadlines.map((d) => html`<${DeadlineCard} key=${d.id} d=${d} ctx=${ctx} />`)}</div>`}
 
-      <div class="tabs">
-        ${tabs.map(([k, l, i, n]) => html`<button class=${'tab' + (tab === k ? ' active' : '')} onClick=${() => setTab(k)}><${Icon} name=${i} cls="sm" /> ${l} ${n ? html`<span class="badge soft">${n}</span>` : null}</button>`)}
+      <div class="tabs" role="tablist">
+        ${tabs.map(([k, l, i, n, fresh]) => html`<button role="tab" aria-selected=${tab === k} class=${'tab' + (tab === k ? ' active' : '')} onClick=${() => ctx.replace({ view: 'course', courseId: course.id, tab: k })}><${Icon} name=${i} cls="sm" /> ${l} ${n ? html`<span class="badge soft">${n}</span>` : null}${fresh && html`<span class="dot new" title=${t('common.new')}></span>`}</button>`)}
       </div>
 
-      ${tab === 'content' && html`
+      ${tab === 'content' && (sections.length ? html`
         <div class="toolbar">
           <button class="btn sm" onClick=${() => setCollapsed(new Set())}>${t('course.expandAll')}</button>
-          <button class="btn sm" onClick=${() => setCollapsed(new Set(allIds))}>${t('course.collapseAll')}</button>
+          <button class="btn sm" onClick=${() => setCollapsed(new Set(sections.map((s) => s.id)))}>${t('course.collapseAll')}</button>
         </div>
-        ${course.sections.filter((s) => s.modules.length || s.summary).map((s) => {
+        ${sections.map((s) => {
           const open = !collapsed.has(s.id);
-          const newCount = s.modules.filter((m) => counts.newModules.has(m.id)).length;
+          const fresh = s.modules.filter((m) => counts.newModules.has(m.id)).length;
           return html`
-            <div class="card section-card">
-              <div class="section-head" onClick=${() => toggle(s.id)}>
+            <div class="card section-card" key=${s.id} id=${'mod-s' + s.id}>
+              <div class="section-head" aria-expanded=${open} ...${press(() => toggle(s.id))}>
                 <${Icon} name="chevron" cls=${'sm chev' + (open ? ' open' : '')} />
-                <h3 class="grow">${s.name}</h3>
-                ${newCount ? html`<span class="pill new">${t('course.newInSection', newCount)}</span>` : null}
-                <span class="faint small">${t('course.items', s.modules.length)}</span>
+                <h3 class="grow" dir="auto">${s.name}</h3>
+                ${fresh ? html`<span class="pill new">${t('course.newInSection', fresh)}</span>` : null}
+                <span class="faint small nowrap">${t('course.items', s.modules.length)}</span>
               </div>
-              ${open && s.summary && html`<div class="muted small" style=${{ paddingBlock: '0 12px', paddingInline: '44px 18px', whiteSpace: 'pre-line' }}>${s.summary}</div>`}
-              ${open && s.modules.map((m) => html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} isNew=${counts.newModules.has(m.id)} />`)}
+              ${open && (s.summary || s.links || s.images || s.availability) && html`
+                <div class="section-summary">
+                  ${(s.summary || s.links) && html`<${RichText} text=${s.summary} links=${s.links} ctx=${ctx} cls="align muted small" />`}
+                  ${s.images && html`<${FileList} files=${s.images} ctx=${ctx} />`}
+                  ${s.availability && html`<div class="small align warn-text" dir="auto">${s.availability}</div>`}
+                </div>`}
+              ${open && texts(s, null)}
+              ${open && s.modules.map((m) => [html`<${ModuleRow} key=${m.id} m=${m} ctx=${ctx} counts=${counts} kept=${key} />`, texts(s, m.id)])}
             </div>`;
-        })}`}
+        })}` : html`<${EmptyPart} course=${course} part="C" icon="layers" title=${t('course.empty')} text=${t('course.emptyText')} />`)}
 
       ${tab === 'files' && html`
-        <div class="toolbar">
-          <input class="input" style=${{ maxWidth: '320px' }} placeholder=${t('course.filterFiles')} value=${q} onInput=${(e) => setQ(e.target.value)} />
+        <div class="toolbar filters">
+          <input class="input" type="search" placeholder=${t('course.filterFiles')} value=${q} onInput=${(e) => setQ(e.target.value)} />
           <span class="grow"></span>
-          ${CAN_BULK && html`<button class="btn sm" onClick=${() => ctx.saveMany(fileRows.map((r) => r.f), course.shortname || course.fullname)} disabled=${!fileRows.length}><${Icon} name="download" cls="sm" /> ${t('course.downloadAll', fileRows.length)}</button>`}
+          ${CAN_BULK && html`<button class="btn sm" onClick=${() => ctx.saveMany(rows.map((r) => [r.f, r.m]), courseName(course))} disabled=${!rows.length}><${Icon} name="download" cls="sm" /> ${t('course.downloadAll', rows.length)}</button>`}
         </div>
-        <${FilesTable} rows=${fileRows} ctx=${ctx} />`}
+        <${FilesTable} rows=${rows} ctx=${ctx} counts=${counts} kept=${key} />`}
 
       ${tab === 'announcements' && (course.announcements.length
         ? course.announcements.map((a) => html`
-            <div class="card feed-item" style=${{ '--c': color, cursor: 'pointer' }} onClick=${() => ctx.showAnnouncement(course.id, a.id)}>
+            <div key=${a.id} class="card feed-item clickable" style=${{ '--c': color }} ...${press(() => ctx.showAnnouncement(course.id, a.id))}>
               <div class="feed-icon"><${Icon} name="megaphone" /></div>
               <div class="grow">
-                <div class="feed-head"><b style=${{ color: 'var(--text)' }}>${a.author}</b><span class="faint">· ${fmtRelative(a.time)}</span></div>
-                <h3 class="feed-title">${a.subject}</h3>
-                <p class="feed-text">${a.message}</p>
+                <div class="feed-head"><b class="feed-verb"><bdi>${a.author}</bdi></b>${counts.newAnnouncements.has(a.id) && html`<span class="pill new">${t('common.new')}</span>`}<span class="faint nowrap">${fmtRelative(a.time)}</span></div>
+                <h3 class="feed-title" dir="auto">${a.subject}</h3>
+                ${a.message && html`<p class="feed-text" dir="auto">${preview(a.message)}</p>`}
+                ${a.attachments?.length > 0 && html`<div class="row small muted" style=${{ marginTop: '6px' }}><${Icon} name="files" cls="sm" /> ${t('courses.files', a.attachments.length)}</div>`}
               </div>
-            </div>`)
-        : html`<${Empty} icon="megaphone" title=${t('course.noAnnouncements')} text=${t('course.noAnnouncementsText')} />`)}
+            </div>`).concat((course.fullForums || []).map((id) => html`
+            <button key=${`forum${id}`} class="btn" onClick=${() => ctx.openInMoodle(`${ctx.siteUrl}/mod/forum/view.php?f=${id}`)}><${Icon} name="external" cls="sm" /> ${t('course.olderNews')}</button>`))
+        : html`<${EmptyPart} course=${course} part="A" icon="megaphone" title=${t('course.noAnnouncements')} text=${t('course.noAnnouncementsText')} />`)}
 
-      ${tab === 'grades' && html`<${GradesList} course=${course} ctx=${ctx} />`}
+      ${tab === 'grades' && html`<${CourseGrades} course=${course} ctx=${ctx} counts=${counts} />`}
     </div>`;
 }
 
-function GradesList({ course, ctx }) {
-  if (!course.grades.length) return html`<${Empty} icon="award" title=${t('grades.none')} text=${t('grades.noneText')} />`;
+/** Notes d'un cours : tout y est écrit, elles comptent donc comme lues (« Nouveau » reste affiché le temps de la visite). */
+function CourseGrades({ course, ctx, counts }) {
+  const fresh = useRef(new Set());
+  counts.newGrades.forEach((k) => fresh.current.add(k));
+  useEffect(() => ctx.markGradesRead(course.id), [counts.newGrades]);
+  return html`<${GradesList} course=${course} ctx=${ctx} fresh=${fresh.current} />`;
+}
+
+/** Le commentaire est donné sans ses liens, et la copie corrigée n'est que sur Moodle : un bouton mène à l'activité. */
+function GradesList({ course, ctx, fresh }) {
+  const url = new Map(course.sections.flatMap((s) => s.modules).map((m) => [m.id, m.url]));
+  if (!course.grades.length) return html`<${EmptyPart} course=${course} part="G" icon="award" title=${t('grades.none')} text=${t('grades.noneText')} />`;
   return html`
     <div class="card">
       ${course.grades.map((g) => html`
-        <div class="deadline-row">
+        <div class="grade-row" key=${g.id}>
           <div class="mod-icon" style=${{ background: 'var(--ok-soft)', color: 'var(--ok)' }}><${Icon} name="award" /></div>
           <div class="grow">
-            <div style=${{ fontWeight: 620 }}>${g.name}</div>
-            <div class="faint small">${g.time ? t('grades.graded', fmtRelative(g.time)) : ''}${g.percentage && g.percentage !== '-' ? ' · ' + g.percentage : ''}</div>
-            ${g.feedback && html`<div class="muted small" style=${{ marginTop: '4px', whiteSpace: 'pre-line' }}>💬 ${g.feedback}</div>`}
+            <div class="row"><div class="deadline-name" dir="auto">${g.name}</div>${fresh.has(`${course.id}:${g.id}`) && html`<span class="pill new">${t('common.new')}</span>`}</div>
+            <div class="faint small"><${Meta} items=${[g.time ? t('grades.graded', fmtRelative(g.time)) : '', g.percentage && g.percentage !== '-' ? g.percentage.replace(/\s+%/, '\u00a0%') : '']} /></div>
+            ${g.feedback && html`<div class="muted small feedback align" dir="auto">💬 ${preview(g.feedback)}</div>`}
           </div>
-          <div style=${{ textAlign: 'end' }}><span class="grade-big">${g.grade}</span>${g.max ? html`<span class="muted"> / ${Number(g.max)}</span>` : null}</div>
+          ${g.grade && html`<div class="nowrap"><${Grade} grade=${g.grade} max=${g.max} /></div>`}
+          ${url.get(g.moduleId) && html`<button class="btn sm ghost icon-only" title=${t('common.openInMoodle')} onClick=${() => ctx.openInMoodle(url.get(g.moduleId))}><${Icon} name="external" cls="sm" /></button>`}
         </div>`)}
     </div>`;
 }
@@ -873,21 +1093,19 @@ function GradesList({ course, ctx }) {
 // ===========================================================================
 // Vue « Tous les fichiers » et « Notes »
 // ===========================================================================
-function FilesView({ ctx, data, counts }) {
-  const [q, setQ] = useState('');
-  const [courseId, setCourseId] = useState('');
-  const [kind, setKind] = useState('');
-  const rows = collectFiles(data?.courses || [], counts.newModules).filter((r) =>
-    (!courseId || r.course.id === Number(courseId)) &&
-    (!kind || FILE_KINDS[kind](extOf(r.f.name))) &&
-    (!q || normalize(r.f.name + ' ' + r.m.name + ' ' + r.course.fullname).includes(normalize(q))));
+function FilesView({ ctx, counts }) {
+  const [q, setQ] = useKept('files:q', '');
+  const [courseId, setCourseId] = useKept('files:course', '');
+  const [kind, setKind] = useKept('files:kind', '');
+  const all = useMemo(() => collectFiles(ctx.courses), [ctx.courses]);
+  const rows = useMemo(() => searchFiles(all, q).filter((r) => (!courseId || r.course.id === Number(courseId)) && (!kind || fileKind(extOf(r.f.name))[0] === kind)), [all, q, courseId, kind]);
   return html`
     <div class="content-inner">
-      <div class="toolbar">
-        <input class="input" style=${{ maxWidth: '320px' }} placeholder=${t('files.search')} value=${q} onInput=${(e) => setQ(e.target.value)} />
+      <div class="toolbar filters">
+        <input class="input" type="search" placeholder=${t('files.search')} value=${q} onInput=${(e) => setQ(e.target.value)} />
         <select class="input" value=${courseId} onChange=${(e) => setCourseId(e.target.value)}>
           <option value="">${t('files.allCourses')}</option>
-          ${(data?.courses || []).map((c) => html`<option value=${c.id}>${c.fullname}</option>`)}
+          ${ctx.courses.filter((c) => ctx.fileCount(c.id)).map((c) => html`<option value=${c.id}>${courseName(c)}</option>`)}
         </select>
         <select class="input" value=${kind} onChange=${(e) => setKind(e.target.value)}>
           <option value="">${t('files.allTypes')}</option>
@@ -895,114 +1113,146 @@ function FilesView({ ctx, data, counts }) {
           ${['office', 'media', 'archive', 'code'].map((k) => html`<option value=${k}>${t('files.type.' + k)}</option>`)}
         </select>
         <span class="grow"></span>
-        <span class="faint small">${t('courses.files', rows.length)}</span>
+        <span class="faint small nowrap">${t('courses.files', rows.length)}</span>
       </div>
-      <${FilesTable} rows=${rows} ctx=${ctx} showCourse=${true} />
+      <${FilesTable} rows=${rows} ctx=${ctx} counts=${counts} showCourse kept="files" />
     </div>`;
 }
 
-function GradesView({ ctx, data }) {
-  const courses = (data?.courses || []).filter((c) => c.grades.length || c.courseGrade);
+function GradesView({ ctx, counts }) {
+  // Les cours qui ont reçu une note le plus récemment d'abord
+  const last = (c) => c.grades.reduce((max, g) => Math.max(max, g.time || 0), 0);
+  const courses = ctx.courses.filter((c) => c.grades.length || c.courseGrade).sort((a, b) => last(b) - last(a));
   if (!courses.length) return html`<div class="content-inner"><${Empty} icon="award" title=${t('grades.empty')} text=${t('grades.emptyText')} /></div>`;
   return html`
     <div class="content-inner">
       ${courses.map((c) => html`
-        <div class="section-title" style=${{ cursor: 'pointer' }} onClick=${() => ctx.go({ view: 'course', courseId: c.id, tab: 'grades' })}>
-          <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2>${c.fullname}</h2>
-          ${c.courseGrade && html`<span class="pill" style=${{ marginInlineStart: 'auto' }}>${t('grades.total', c.courseGrade)}</span>`}
-        </div>
-        <${GradesList} course=${c} ctx=${ctx} />`)}
+        <div key=${c.id}>
+          <div class="section-title clickable" ...${press(() => ctx.go({ view: 'course', courseId: c.id, tab: 'grades' }))}>
+            <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2 class="clamp" dir="auto" title=${c.fullname}>${courseName(c)}</h2>
+            ${c.courseGrade && html`<span class="pill" style=${{ marginInlineStart: 'auto' }}>${t('grades.total', isolate(c.courseGrade))}</span>`}
+          </div>
+          ${c.grades.length > 0 && html`<${GradesList} course=${c} ctx=${ctx} fresh=${counts.newGrades} />`}
+        </div>`)}
     </div>`;
 }
 
 // ===========================================================================
 // Recherche (Ctrl/Cmd + K)
 // ===========================================================================
-function Palette({ ctx, data, onClose }) {
+const SEARCH_GROUPS = [['courses', 12], ['activities', 25], ['sections', 10], ['files', 40], ['announcements', 15]]; // et nombre de résultats affichés
+
+const linkTexts = (x) => (x.links || []).map((l) => l.text).join(' ');
+
+function buildIndex(ctx) {
+  const out = [];
+  const add = (group, r, text) => out.push({ group, ...r, name: normalize(r.label), text: normalize(text) });
+  for (const c of ctx.courses) {
+    const tag = courseTag(c);
+    const color = ctx.color(c.id);
+    add('courses', { icon: 'book', color, label: courseName(c), sub: [courseCode(c)], run: (x) => x.go({ view: 'course', courseId: c.id }) }, `${c.fullname} ${c.shortname}`);
+    const show = (highlight) => (x) => x.go({ view: 'course', courseId: c.id, highlight });
+    for (const s of c.sections.filter(hasContent)) {
+      add('sections', { icon: 'layers', color, label: s.name, sub: [tag], run: show('s' + s.id) }, `${s.name} ${s.summary} ${linkTexts(s)} ${c.fullname}`);
+      for (const l of s.labels || []) {
+        const words = l.text || linkTexts(l);
+        if (words) add('sections', { icon: 'layers', color, label: words.replace(/\s+/g, ' ').slice(0, 160), sub: [tag, s.name], run: show(l.id) }, `${words} ${linkTexts(l)} ${c.fullname}`);
+      }
+      for (const m of s.modules) {
+        const info = modInfo(m.modname);
+        add('activities', { icon: info.icon, color: info.color, label: m.name, sub: [tag, s.name], run: show(m.id) }, `${m.name} ${m.description} ${linkTexts(m)} ${c.fullname}`);
+        for (const f of m.files) {
+          if (isLink(f)) continue;
+          add('files', { file: f, label: f.name, sub: [tag, m.name, subfolder(f)], run: (x) => { x.markModuleRead(m.id); x.openFile(f); } }, `${f.name} ${m.name} ${c.fullname}`);
+        }
+      }
+    }
+    for (const a of c.announcements) add('announcements', { icon: 'megaphone', color, label: a.subject, sub: [tag, a.author], run: (x) => x.showAnnouncement(c.id, a.id) }, `${a.subject} ${a.author} ${a.message}`);
+  }
+  return out;
+}
+
+/** Résultats par catégorie ; dans chacune, ceux dont le NOM correspond passent avant ceux trouvés dans le texte. */
+function search(index, q) {
+  const words = normalize(q).split(' ').filter(Boolean);
+  if (!words.length) return index.filter((r) => r.group === 'courses');
+  const query = words.join(' ');
+  const rank = (r) => (r.name.startsWith(query) ? 0 : r.name.includes(query) ? 1 : words.every((w) => r.name.includes(w)) ? 2 : 3);
+  return SEARCH_GROUPS.flatMap(([group, max]) => index
+    .filter((r) => r.group === group && words.every((w) => r.text.includes(w)))
+    .map((r) => [rank(r), r]).sort((a, b) => a[0] - b[0]).slice(0, max).map(([, r]) => r));
+}
+
+function Palette({ ctx, onClose }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
-  const inputRef = useRef(null);
-  useEffect(() => inputRef.current && inputRef.current.focus(), []);
-  const index = useMemo(() => {
-    const out = [];
-    for (const c of data?.courses || []) {
-      out.push({ group: t('search.courses'), icon: 'book', color: ctx.color(c.id), label: c.fullname, sub: c.shortname, text: c.fullname + ' ' + c.shortname, run: () => ctx.go({ view: 'course', courseId: c.id }) });
-      for (const s of c.sections) for (const m of s.modules) {
-        out.push({ group: t('search.activities'), icon: modInfo(m.modname).icon, color: modInfo(m.modname).color, label: m.name, sub: `${c.shortname} › ${s.name}`, text: m.name + ' ' + c.fullname, run: () => ctx.go({ view: 'course', courseId: c.id, highlight: m.id }) });
-        for (const f of m.files) if (f.type !== 'url') out.push({ group: t('search.files'), icon: 'file', color: extColor(extOf(f.name)), label: f.name, sub: `${c.shortname} › ${m.name}`, text: f.name + ' ' + m.name, run: () => ctx.openFile(f) });
-      }
-      for (const a of c.announcements) out.push({ group: t('search.announcements'), icon: 'megaphone', color: ctx.color(c.id), label: a.subject, sub: c.shortname, text: a.subject + ' ' + a.message, run: () => ctx.showAnnouncement(c.id, a.id) });
-    }
-    return out.map((r) => ({ ...r, n: normalize(r.text) }));
-  }, [data, getLang()]);
-  const terms = normalize(q).split(/\s+/).filter(Boolean);
-  const results = terms.length ? index.filter((r) => terms.every((t) => r.n.includes(t))).slice(0, 60) : index.filter((r) => r.group === t('search.courses'));
-  useEffect(() => setSel(0), [q]);
-  const run = (r) => { onClose(); r.run(); };
-  const onKey = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, results.length - 1)); }
-    if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
-    if (e.key === 'Enter' && results[sel]) run(results[sel]);
-    if (e.key === 'Escape') onClose();
+  const input = useRef(null);
+  const list = useRef(null);
+  useLayoutEffect(() => input.current.focus(), []); // tout de suite : le clavier du téléphone ne s'ouvre que pendant l'appui
+  const index = useMemo(() => buildIndex(ctx), [ctx.courses]);
+  const results = useMemo(() => search(index, q), [index, q]);
+  const run = (r) => { onClose(); r.run(ctx); };
+  const move = (step) => {
+    const next = Math.max(0, Math.min(sel + step, results.length - 1));
+    setSel(next);
+    list.current.querySelectorAll('.result')[next]?.scrollIntoView({ block: 'nearest' });
   };
-  useEffect(() => document.querySelector('.palette .sel')?.scrollIntoView({ block: 'nearest' }), [sel]);
-  let lastGroup = null;
+  const onKey = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    if (e.key === 'Enter' && results[sel]) { e.preventDefault(); run(results[sel]); }
+  };
   return html`
-    <div class="overlay" onClick=${onClose}>
-      <div class="card palette" onClick=${(e) => e.stopPropagation()}>
-        <div class="palette-input"><${Icon} name="search" /><input autofocus placeholder=${t('search.placeholder')} value=${q} onInput=${(e) => setQ(e.target.value)} onKeyDown=${onKey} ref=${inputRef} /><kbd>${t('search.esc')}</kbd></div>
-        <div class="palette-results">
-          ${results.length === 0 && html`<div class="empty small">${t('search.none', q)}</div>`}
-          ${results.map((r, i) => {
-            const header = r.group !== lastGroup ? html`<div class="result-group">${r.group}</div>` : null;
-            lastGroup = r.group;
-            return html`${header}<div class=${'result' + (i === sel ? ' sel' : '')} onMouseEnter=${() => setSel(i)} onClick=${() => run(r)}>
-              <div class="mod-icon" style=${{ width: '30px', height: '30px', background: `color-mix(in srgb, ${r.color} 15%, transparent)`, color: r.color }}><${Icon} name=${r.icon} cls="sm" /></div>
-              <div class="grow"><div class="ellipsis" style=${{ fontWeight: 560 }}>${r.label}</div><div class="faint small ellipsis">${r.sub}</div></div>
-            </div>`;
-          })}
+    <${Overlay} onClose=${onClose}>
+      <div class="card palette">
+        <div class="palette-input"><${Icon} name="search" />
+          <input ref=${input} autofocus autocomplete="off" spellcheck=${false} enterkeyhint="search" placeholder=${t('search.placeholder')} value=${q} onInput=${(e) => { setQ(e.target.value); setSel(0); list.current.scrollTop = 0; }} onKeyDown=${onKey} />
+          <kbd>${t('search.esc')}</kbd><span class="mobile-only"><${CloseButton} onClose=${onClose} /></span>
+        </div>
+        <div class="palette-results" ref=${list}>
+          ${results.length === 0 && html`<div class="empty small">${t('search.none', isolate(q))}</div>`}
+          ${results.map((r, i) => html`
+            ${(!i || results[i - 1].group !== r.group) && html`<div class="result-group">${t('search.' + r.group)}</div>`}
+            <div class=${'result' + (i === sel ? ' sel' : '')} onMouseMove=${() => { if (i !== sel) setSel(i); }} onClick=${() => run(r)}>
+              ${r.file ? html`<${FileIcon} f=${r.file} small />` : html`<div class="mod-icon small-ext" style=${{ background: `color-mix(in srgb, ${r.color} 15%, transparent)`, color: r.color }}><${Icon} name=${r.icon} cls="sm" /></div>`}
+              <div class="grow"><div class="result-name">${r.file ? html`<${FileName} name=${r.label} />` : html`<div class="clamp" dir="auto">${r.label}</div>`}</div><div class="faint small ellipsis"><${Meta} items=${r.sub} /></div></div>
+            </div>`)}
         </div>
       </div>
-    </div>`;
+    <//>`;
 }
 
 // ===========================================================================
 // Réglages & annonce
 // ===========================================================================
-function SettingsModal({ state, onClose, onChange, onLogout, onPair, onTestNotification, onCopyToken }) {
+const Setting = ({ title, text, wrap, children }) => html`
+  <div class=${'setting' + (wrap ? ' wrap' : '')}>
+    <div class="grow"><div style=${{ fontWeight: 600 }}>${title}</div>${text && html`<div class="faint small">${text}</div>`}</div>
+    ${children}
+  </div>`;
+
+function SettingsModal({ state, ctx, onClose }) {
   const s = state.settings;
+  const set = ctx.setSettings;
   const where = IS_NATIVE ? 'native' : IS_EXT ? 'ext' : IS_WEB ? 'web' : 'app';
+  const permission = state.notifPermission; // web-app seulement
   return html`
-    <div class="overlay" onClick=${onClose}>
-      <div class="card modal" onClick=${(e) => e.stopPropagation()}>
-        <div class="row"><h2 class="grow">${t('set.title')}</h2><button class="btn ghost icon-only" title=${t('common.close')} onClick=${onClose}><${Icon} name="x" /></button></div>
-        <p class="muted small" style=${{ marginTop: 0 }}><span dir="auto">${state.account?.siteName}</span> — <span dir="ltr">${state.account?.siteUrl}</span></p>
-        <div class="setting">
-          <div class="grow"><div style=${{ fontWeight: 600 }}>${t('common.language')}</div></div>
-          <${LangSwitch} onLang=${(lang) => onChange({ lang })} />
-        </div>
-        ${!IS_WEB && !state.demo && html`
-          <div class="setting">
-            <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.phone')}</div><div class="faint small">${t('set.phoneText')}</div></div>
-            <button class="btn primary" onClick=${onPair}>${t('set.phoneButton')}</button>
-          </div>
-          <div class="setting">
-            <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.webAppUrl')}</div><div class="faint small">${t('set.webAppUrlText')}</div></div>
-            <input class="input" dir="ltr" style=${{ maxWidth: '300px' }} value=${s.webAppUrl} onChange=${(e) => onChange({ webAppUrl: e.target.value.trim() })} />
-          </div>`}
-        <div class="setting">
-          <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.autoSync')}</div><div class="faint small">${t('set.autoSync.' + (where === 'native' ? 'web' : where))}</div></div>
-          <select class="input" value=${s.autoSyncMinutes} onChange=${(e) => onChange({ autoSyncMinutes: Number(e.target.value) })}>
+    <${Overlay} onClose=${onClose}>
+      <div class="card modal">
+        <div class="row"><h2 class="grow">${t('set.title')}</h2><${CloseButton} onClose=${onClose} /></div>
+        <p class="muted small" style=${{ marginTop: 0 }}><bdi>${state.account?.siteName}</bdi> — <bdi dir="ltr">${state.account?.siteUrl}</bdi></p>
+        <${Setting} title=${t('common.language')}><${LangSwitch} onLang=${(lang) => set({ lang })} /><//>
+        ${IS_DESKTOP && !state.demo && html`
+          <${Setting} title=${t('set.phone')} text=${t('set.phoneText')}><button class="btn primary" onClick=${ctx.openPairing}>${t('set.phoneButton')}</button><//>`}
+        ${IS_WEB && !state.demo && html`
+          <${Setting} wrap title=${t('set.link')} text=${t('set.linkText')}><button class="btn" onClick=${ctx.copyMyLink}><${Icon} name="link" cls="sm" /> ${t('set.linkCopy')}</button><//>`}
+        <${Setting} wrap title=${t('set.autoSync')} text=${t('set.autoSync.' + (IS_NATIVE ? 'web' : where))}>
+          <select class="input" value=${s.autoSyncMinutes} onChange=${(e) => set({ autoSyncMinutes: Number(e.target.value) })}>
             ${[0, 15, 30, 60, 180].map((m) => html`<option value=${m}>${t(m ? 'set.sync.' + m : 'set.sync.off')}</option>`)}
           </select>
-        </div>
-        <div class="setting">
-          <div class="grow">
-            <div style=${{ fontWeight: 600 }}>${t('set.notifications')}</div>
-            <div class="faint small">${t('set.notif.' + where)}</div>
-          </div>
-          <${Switch} on=${s.notifications} onChange=${(v) => onChange({ notifications: v })} />
-        </div>
+        <//>
+        <${Setting} title=${t('set.notifications')} text=${t('set.notif.' + where)}><${Switch} on=${s.notifications} label=${t('set.notifications')} onChange=${(on) => { set({ notifications: on }); if (on && permission === 'default') ctx.allowNotifications(); }} /><//>
         ${s.notifications && html`
           <div class="notify-options">
             ${[
@@ -1013,259 +1263,368 @@ function SettingsModal({ state, onClose, onChange, onLogout, onPair, onTestNotif
             ].map(([key, icon, label]) => html`
               <label class="notify-option">
                 <${Icon} name=${icon} cls="sm" /><span class="grow">${t(label)}</span>
-                <${Switch} on=${s[key] !== false} onChange=${(v) => onChange({ [key]: v })} />
+                <${Switch} on=${s[key] !== false} onChange=${(v) => set({ [key]: v })} />
               </label>`)}
-            ${(IS_NATIVE || IS_EXT) && html`
-              <div class="row" style=${{ marginTop: '8px', flexWrap: 'wrap' }}>
-                <button class="btn sm" onClick=${onTestNotification}><${Icon} name="bell" cls="sm" /> ${t('set.notif.test')}</button>
-              </div>`}
+            ${permission === 'default' && html`<button class="btn primary sm" onClick=${ctx.allowNotifications}><${Icon} name="bell" cls="sm" /> ${t('set.notif.allow')}</button>`}
+            ${(permission === 'denied' || permission === 'unsupported') && html`<p class="small warn-text" style=${{ margin: '8px 0 0' }}>${t(permission === 'denied' ? 'set.notif.blocked' : 'set.notif.unsupported')}</p>`}
+            ${(IS_NATIVE || IS_EXT || permission === 'granted') && html`<button class="btn sm" style=${{ marginTop: '8px' }} onClick=${ctx.testNotification}><${Icon} name="bell" cls="sm" /> ${t('set.notif.test')}</button>`}
             ${IS_NATIVE && html`<p class="faint small" style=${{ margin: '8px 0 0' }}>${t('set.notif.battery')}</p>`}
           </div>`}
-        ${!state.demo && api.exportToken && html`
-          <div class="setting" style=${{ flexWrap: 'wrap' }}>
-            <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.mcp')}</div><div class="faint small">${t('set.mcpText')}</div></div>
-            <button class="btn" onClick=${onCopyToken}><${Icon} name="lock" cls="sm" /> ${t('set.mcpCopy')}</button>
-          </div>`}
-        <div class="setting">
-          <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.theme')}</div></div>
-          <select class="input" value=${s.theme} onChange=${(e) => onChange({ theme: e.target.value })}>
+        <${Setting} title=${t('set.theme')}>
+          <select class="input" value=${s.theme} onChange=${(e) => set({ theme: e.target.value })}>
             ${['system', 'light', 'dark'].map((k) => html`<option value=${k}>${t('set.theme.' + k)}</option>`)}
           </select>
-        </div>
-        <div class="setting" style=${{ flexWrap: 'wrap' }}>
-          <div class="grow"><div style=${{ fontWeight: 600 }}>${t('set.account')}</div><div class="faint small">${t('set.account.' + where)}</div></div>
-          <button class="btn" onClick=${() => onLogout(false)}><${Icon} name="logout" cls="sm flip-rtl" /> ${t('set.logout')}</button>
-          ${!IS_WEB && html`<button class="btn" style=${{ color: 'var(--danger)' }} onClick=${() => onLogout(true)}>${t('set.forget')}</button>`}
-        </div>
+        <//>
+        ${!state.demo && html`
+          <${Setting} wrap title=${t('set.mcp')} text=${t('set.mcpText')}><button class="btn" onClick=${ctx.copyToken}><${Icon} name="lock" cls="sm" /> ${t('set.mcpCopy')}</button><//>`}
+        ${IS_DESKTOP && !state.demo && html`
+          <${Setting} wrap title=${t('set.webAppUrl')} text=${t('set.webAppUrlText')}><input class="input" dir="ltr" value=${s.webAppUrl} onChange=${(e) => set({ webAppUrl: e.target.value.trim() })} /><//>`}
+        <${Setting} wrap title=${t('set.account')} text=${t('set.account.' + where)}>
+          <button class="btn" onClick=${() => ctx.logout(false)}><${Icon} name="logout" cls="sm flip-rtl" /> ${t('set.logout')}</button>
+          ${IS_DESKTOP && html`<button class="btn" style=${{ color: 'var(--danger-text)' }} onClick=${() => ctx.logout(true)}>${t('set.forget')}</button>`}
+        <//>
         <p class="faint small" style=${{ marginBottom: 0 }}>Moodle+ v${state.version}</p>
       </div>
-    </div>`;
+    <//>`;
 }
 
-function AnnouncementModal({ ctx, courseId, id, onClose }) {
+function AnnouncementModal({ ctx, courseId, id, item, onClose }) {
   const course = ctx.course(courseId);
-  const a = course?.announcements.find((x) => x.id === id);
-  if (!a) return null;
+  const full = course?.announcements.find((x) => x.id === id);
+  // Trop ancienne (ou supprimée) pour être encore dans la liste du cours : on montre ce que le fil en a gardé
+  const a = full || { subject: item?.title || t('feed.announcement', ''), message: item?.text || '', author: item?.author, time: item?.time, attachments: [] };
+  const url = `${ctx.siteUrl}/mod/forum/discuss.php?d=${id}`;
   return html`
-    <div class="overlay" onClick=${onClose}>
-      <div class="card modal" style=${{ width: '680px' }} onClick=${(e) => e.stopPropagation()}>
-        <div class="row"><${CoursePill} course=${course} ctx=${ctx} /><span class="grow"></span><button class="btn ghost icon-only" title=${t('common.close')} onClick=${onClose}><${Icon} name="x" /></button></div>
-        <h2 style=${{ marginTop: '12px' }}>${a.subject}</h2>
-        <div class="muted small">${a.author} · ${t('ann.date', fmtDate(a.time, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), fmtTime(a.time))}</div>
-        <div class="announcement-body">${a.message}</div>
-        ${a.attachments?.length > 0 && html`<div class="files">${a.attachments.map((f) => html`<${FileRow} f=${f} ctx=${ctx} />`)}</div>`}
+    <${Overlay} onClose=${onClose}>
+      <div class="card modal wide">
+        <div class="row"><${CoursePill} course=${course} ctx=${ctx} /><span class="grow"></span><${CloseButton} onClose=${onClose} /></div>
+        <h2 dir="auto" style=${{ marginTop: '12px' }}>${a.subject}</h2>
+        <div class="muted small"><${Meta} items=${[a.author, a.time && t('ann.date', fmtDate(a.time, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), fmtTime(a.time))]} /></div>
+        ${!full && html`<p class="small warn-text">${t('ann.partial')}</p>`}
+        <${RichText} text=${a.message} links=${a.links} ctx=${ctx} cls="announcement-body" />
+        ${full && !a.message && !a.attachments.length && !a.links?.length && html`<p class="muted">${t('ann.empty')}</p>`}
+        ${a.attachments.length > 0 && html`<${FileList} files=${a.attachments} ctx=${ctx} max=${20} />`}
+        <button class="btn sm" style=${{ marginTop: '16px' }} onClick=${() => ctx.openInMoodle(url)}><${Icon} name="external" cls="sm" /> ${t('common.openInMoodle')}</button>
       </div>
-    </div>`;
+    <//>`;
 }
 
 // ===========================================================================
 // Application
 // ===========================================================================
 const TITLES = { feed: 'nav.feed', deadlines: 'nav.deadlines', courses: 'nav.courses', files: 'nav.files', grades: 'nav.grades' };
-const CAN_BULK = !IS_WEB || IS_EXT; // « Tout télécharger » : ordinateur et extension Chrome
+const VIEWS = { feed: FeedView, deadlines: DeadlinesView, courses: CoursesView, files: FilesView, grades: GradesView };
 
-/** Langue au premier lancement : celle du navigateur si on la propose (hébreu, anglais), sinon le français. */
+/** Langue au premier lancement : hébreu si le navigateur est en hébreu, sinon français (l'anglais se choisit dans les réglages). */
 function resolveLang(code) {
   if (code && LANGS.some((l) => l.code === code)) return code;
-  const nav = (navigator.language || 'fr').slice(0, 2);
-  return nav === 'he' || nav === 'iw' ? 'he' : 'fr';
+  return /^(he|iw)/.test(navigator.language || '') ? 'he' : 'fr';
+}
+
+// L'écran affiché est gardé dans l'historique : « retour » (navigateur, Android, geste de l'iPhone) revient
+// à l'écran précédent au lieu de quitter l'appli. entry = { route, depth, key } ; key sert à retrouver la position.
+const HOME = { route: { view: 'feed' }, depth: 0, key: 'home' };
+const savedEntry = (s) => (s && s.route && s.route.view ? { ...s, route: { ...s.route, highlight: undefined } } : HOME);
+function remember(entry, replace) {
+  try { window.history[replace ? 'replaceState' : 'pushState'](entry, ''); } catch { /* trop de changements d'écran d'affilée (Safari) */ }
+}
+/**
+ * Où en était la lecture, par écran de l'historique : le défilement et la première ligne visible. La ligne compte : dans
+ * un long cours, celles jamais affichées n'ont qu'une hauteur estimée (content-visibility), le défilement seul tomberait à côté.
+ */
+const positions = new Map();
+const rowsOf = (el) => [...el.querySelectorAll('.module, .file')];
+const offsetIn = (el, row) => row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+function readPosition(el) {
+  const rows = rowsOf(el);
+  const i = rows.findIndex((row) => offsetIn(el, row) >= 0);
+  return { scroll: el.scrollTop, row: i, y: i < 0 ? 0 : offsetIn(el, rows[i]) };
+}
+function restorePosition(el, saved) {
+  el.scrollTop = saved ? saved.scroll : 0;
+  const row = saved && rowsOf(el)[saved.row];
+  if (row) el.scrollTop += offsetIn(el, row) - saved.y;
 }
 
 function App() {
   const [state, setState] = useState(null);
-  const [route, setRoute] = useState({ view: 'feed' });
-  const [history, setHistory] = useState([]);
-  const [progress, setProgress] = useState(null);
-  const [palette, setPalette] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pairOpen, setPairOpen] = useState(false);
-  const [announcement, setAnnouncement] = useState(null);
+  const [fatal, setFatal] = useState(null);
+  const [entry, setEntry] = useState(() => savedEntry(window.history.state));
+  const [overlay, setOverlay] = useState(null); // fenêtre ouverte : { type: 'search' | 'settings' | 'pairing' | 'announcement', … }
   const [toasts, setToasts] = useState([]);
-  const [expired, setExpired] = useState(false);
-  const readTimers = useRef({});
-  const contentRef = useRef(null);
+  const [expired, setExpired] = useState(null); // session expirée : 'ask' (écran de connexion) ou 'offline' (on continue avec les données enregistrées)
+  const content = useRef(null);
+  const live = useRef({}); // valeurs à jour pour ce qui s'exécute plus tard (événements, minuteries)
+  live.current = { entry, overlay, state, signedOut: !state?.loggedIn || expired === 'ask' };
+  const { route } = entry;
+  const data = state?.loggedIn ? state.data : null;
+  const feed = state?.feed || [];
 
-  const toast = useCallback((text, type = '') => {
-    const id = Math.random();
-    setToasts((t) => [...t, { id, text, type }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+  // ---------- Messages ----------
+  /** Affiche un message ; renvoie une fonction qui le retire. `sticky` : reste jusqu'à ce qu'on le retire. */
+  const toast = useCallback((text, { type = '', sticky = false } = {}) => {
+    const id = uid();
+    const close = () => setToasts((list) => list.filter((x) => x.id !== id));
+    setToasts((list) => [...list.slice(-2), { id, text, type, close }]);
+    if (!sticky) setTimeout(close, type === 'error' ? 7000 : 4500);
+    return close;
   }, []);
+  const expiredAt = useRef(-Infinity);
+  const fail = (e) => {
+    const explained = performance.now() - expiredAt.current < 1000; // l'écran « session expirée » vient de s'ouvrir
+    if (!explained && !isCancelled(e)) toast(cleanErr(e), { type: 'error' });
+  };
+  /** Exécute une action en signalant son échec. L'appel part tout de suite : l'iPhone n'ouvre un onglet que pendant l'appui. */
+  const attempt = async (fn) => { try { return await fn(); } catch (e) { fail(e); return undefined; } };
 
+  // ---------- Navigation ----------
+  const savePosition = () => { if (content.current) positions.set(live.current.entry.key, readPosition(content.current)); };
+  const go = (next) => {
+    const cur = live.current.entry;
+    const same = cur.route.view === next.view && cur.route.courseId === next.courseId;
+    savePosition();
+    setOverlay(null);
+    if (!same) forget(next.view === 'course' ? `course:${next.courseId}:` : next.view + ':');
+    const e = { route: { ...next, n: uid() }, depth: same ? cur.depth : cur.depth + 1, key: same ? cur.key : uid() };
+    remember(e, same);
+    setEntry(e);
+    if (same && !next.highlight && content.current) content.current.scrollTop = 0;
+  };
+  const replace = (next) => { const e = { ...live.current.entry, route: next }; remember(e, true); setEntry(e); };
+  /** Nouvelle connexion ou déconnexion : on repart du premier écran, sans rien garder du compte précédent. */
+  const restart = () => {
+    kept.clear();
+    positions.clear();
+    setOverlay(null);
+    if (live.current.entry.depth > 0) window.history.go(-live.current.entry.depth); // revient au premier écran de l'historique
+    else remember(HOME, true);
+    setEntry(HOME);
+  };
+  const back = () => {
+    const { overlay: open, entry: cur, signedOut } = live.current;
+    if (open) return setOverlay(null);
+    if (!signedOut && cur.depth > 0) return window.history.back();
+    if (!signedOut && cur.route.view !== 'feed') return replace(HOME.route);
+    if (api.exitApp) api.exitApp(); // Android : réduit l'appli
+  };
+  useLayoutEffect(() => { if (content.current) restorePosition(content.current, positions.get(entry.key)); }, [entry.key]);
+
+  // ---------- Démarrage et événements ----------
+  const handlers = useRef({});
+  handlers.current = { go, back };
+  const start = () => {
+    setFatal(null);
+    api.getState().then((s) => {
+      setState(s);
+      if (s.route) handlers.current.go(s.route); // ouvert en touchant une notification
+    }).catch(setFatal);
+  };
   useEffect(() => {
-    api.getState().then(setState);
+    start();
+    const onPop = (e) => {
+      const { entry: cur, overlay: open } = live.current;
+      if (open) { // « retour » ferme d'abord la fenêtre ouverte
+        setOverlay(null);
+        remember(cur, false);
+        return;
+      }
+      if (content.current) positions.set(cur.key, readPosition(content.current));
+      setEntry(savedEntry(e.state));
+    };
+    window.addEventListener('popstate', onPop);
     const offs = [
-      api.on('state', (s) => setState(s)),
-      api.on('sync:progress', (p) => setProgress(p)),
-      api.on('auth:expired', () => setExpired(true)),
-      api.on('navigate', (r) => setRoute(r)),
+      () => window.removeEventListener('popstate', onPop),
+      api.on('state', (s) => { setState(s); if (!s.syncError && !s.syncing) setExpired(null); }),
+      api.on('auth:expired', () => { expiredAt.current = performance.now(); setOverlay(null); setExpired('ask'); }),
+      api.on('navigate', (r) => handlers.current.go(r)),
+      api.on('back', () => handlers.current.back()),
     ];
-    return () => offs.forEach((f) => f());
+    return () => offs.forEach((f) => f && f());
+  }, []);
+
+  // Durées et comptes à rebours : l'écran est rafraîchi toutes les 30 s, et dès qu'on revient sur l'appli
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') setTick((x) => x + 1); };
+    const timer = setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, []);
 
   useEffect(() => {
-    const t = state?.settings?.theme;
-    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    const theme = state?.settings?.theme;
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
     else delete document.documentElement.dataset.theme;
   }, [state?.settings?.theme]);
 
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); ctx.sync(); }
-      if (e.key === 'Escape') { setSettingsOpen(false); setAnnouncement(null); setPairOpen(false); }
+      if (!e.key) return; // remplissage automatique du navigateur
+      if (e.key === 'Escape') return setOverlay(null);
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      // Clavier hébreu : la touche K donne « ל » → on regarde alors la touche elle-même
+      const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : String(e.code).replace(/^Key/, '').toLowerCase();
+      if (key === 'k' && data) { e.preventDefault(); setOverlay((open) => (open?.type === 'search' ? null : { type: 'search' })); }
+      if (key === 'r' && IS_DESKTOP && data) { e.preventDefault(); ctx.sync(); } // dans un navigateur, Ctrl+R recharge la page
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  useEffect(() => { if (contentRef.current && !route.highlight) contentRef.current.scrollTop = 0; }, [route.view, route.courseId]);
-
-  // Bouton « retour » d'Android : ferme la fenêtre ouverte, sinon revient à l'écran précédent, sinon réduit l'appli
-  const backRef = useRef(null);
-  backRef.current = () => {
-    if (palette) return setPalette(false);
-    if (pairOpen) return setPairOpen(false);
-    if (announcement) return setAnnouncement(null);
-    if (settingsOpen) return setSettingsOpen(false);
-    if (history.length) { const h = [...history]; const prev = h.pop(); setHistory(h); return setRoute(prev); }
-    if (route.view !== 'feed') return setRoute({ view: 'feed' });
-    if (api.exitApp) api.exitApp();
-  };
-  useEffect(() => api.on('back', () => backRef.current()), []);
-
-  const data = state?.data;
-  const feed = state?.feed || [];
-  const colorMap = useMemo(() => {
-    const map = {};
-    [...(data?.courses || [])].sort((a, b) => a.id - b.id).forEach((c, i) => (map[c.id] = PALETTE[i % PALETTE.length]));
-    return map;
+  // ---------- Données calculées ----------
+  const { courses, byId, colors, fileCounts } = useMemo(() => {
+    const list = data?.courses || [];
+    const activity = new Map(list.map((c) => [c.id, courseActivity(c)]));
+    return {
+      // Favoris d'abord, puis les plus récents ; à la fin, ceux que l'étudiant a masqués dans Moodle
+      courses: [...list].sort((a, b) => (b.favourite - a.favourite) || (a.hidden - b.hidden) || activity.get(b.id) - activity.get(a.id)),
+      byId: new Map(list.map((c) => [c.id, c])),
+      colors: new Map([...list].sort((a, b) => a.id - b.id).map((c, i) => [c.id, PALETTE[i % PALETTE.length]])),
+      fileCounts: new Map(list.map((c) => [c.id, sum(c.sections, (s) => sum(s.modules, (m) => m.files.filter((f) => !isLink(f)).length))])),
+    };
   }, [data]);
 
-  const counts = useMemo(() => {
-    const unreadItems = feed.filter((i) => !i.read);
+  const news = useMemo(() => {
+    const unread = feed.filter((i) => !i.read);
     const byCourse = {};
     const newModules = new Set();
-    for (const i of unreadItems) {
+    const newFiles = new Set(); // seulement les fichiers ajoutés ou modifiés, pas tout le dossier qui les contient
+    const newAnnouncements = new Set();
+    const newGrades = new Set(); // « cours:note »
+    for (const i of unread) {
       if (i.courseId) byCourse[i.courseId] = (byCourse[i.courseId] || 0) + 1;
       if (i.moduleId && i.type !== 'grade') newModules.add(i.moduleId);
+      for (const f of i.files || []) newFiles.add(`${i.moduleId}:${f.path}`);
+      if (i.type === 'announcement') newAnnouncements.add(i.announcementId);
+      if (i.type === 'grade') newGrades.add(i.id.split(':').slice(1, 3).join(':')); // g:<cours>:<note>:…
     }
-    const n = nowS();
-    const dl = data?.deadlines || [];
-    return {
-      unread: unreadItems.length,
-      byCourse,
-      newModules,
-      urgent: dl.filter((d) => d.time > n && d.time < n + 2 * 86400).length,
-      week: dl.filter((d) => d.time > n && d.time < n + 7 * 86400).length,
-    };
-  }, [feed, data]);
+    return { unread: unread.length, byCourse, newModules, newFiles, newAnnouncements, newGrades };
+  }, [feed]);
+  const now = nowS();
+  const due = (days) => (data?.deadlines || []).filter((d) => d.time > now && d.time < now + days * DAY).length;
+  const counts = { ...news, urgent: due(2), week: due(7) };
+  if (route.fresh) { // nouveauté qu'on vient de toucher : elle compte comme lue, mais l'écran du cours montre encore ce qui est nouveau
+    counts.newModules = new Set([...news.newModules, route.fresh.id]);
+    counts.newFiles = new Set([...news.newFiles, ...route.fresh.files.map((f) => `${route.fresh.id}:${f}`)]);
+  }
+  useEffect(() => { document.title = counts.unread ? `(${badgeText(counts.unread)}) Moodle+` : 'Moodle+'; }, [counts.unread]);
 
-  const setFeed = (f) => setState((s) => ({ ...s, feed: f }));
-
+  // ---------- Actions ----------
+  const setFeed = (f) => { if (f) setState((s) => ({ ...s, feed: f })); };
+  const readWhere = (test) => {
+    const ids = (live.current.state?.feed || []).filter((i) => !i.read && test(i)).map((i) => i.id);
+    if (ids.length) ctx.markRead(ids);
+  };
   const ctx = {
-    color: (id) => colorMap[id] || '#8a91a3',
-    course: (id) => data?.courses?.find((c) => c.id === id),
-    go: (r) => {
-      setHistory((h) => [...h.slice(-30), route]);
-      setRoute({ ...r, n: Math.random() });
+    courses,
+    course: (id) => byId.get(id),
+    color: (id) => colors.get(id) || '#8a91a3',
+    fileCount: (id) => fileCounts.get(id) || 0,
+    siteUrl: state?.data?.site?.url,
+    toast, go, replace,
+    openPalette: () => setOverlay({ type: 'search' }),
+    openSettings: () => setOverlay({ type: 'settings' }),
+    openPairing: () => setOverlay({ type: 'pairing' }),
+    signInAgain: () => setExpired('ask'),
+
+    sync: () => attempt(async () => {
+      const r = await api.sync();
+      setState(r.state);
+      setExpired(null);
+      toast(r.newItems ? t('toast.found', r.newItems) : t('toast.upToDate'));
+    }),
+    markRead: async (ids) => setFeed(await attempt(() => api.markRead(ids))),
+    markUnread: async (id) => setFeed(await attempt(() => api.markUnread(id))),
+    markModuleRead: (moduleId) => readWhere((i) => i.moduleId === moduleId && i.type !== 'grade'),
+    markGradesRead: (courseId) => readWhere((i) => i.courseId === courseId && i.type === 'grade'),
+    showAnnouncement: (courseId, id, item) => {
+      const known = item || (live.current.state?.feed || []).find((i) => i.type === 'announcement' && i.announcementId === id);
+      setOverlay({ type: 'announcement', courseId, id, item: known });
+      if (known && !known.read) ctx.markRead([known.id]);
     },
-    openPalette: () => setPalette(true),
-    openSettings: () => setSettingsOpen(true),
-    showAnnouncement: (courseId, id) => {
-      setAnnouncement({ courseId, id });
-      const it = feed.find((i) => i.type === 'announcement' && i.announcementId === id && !i.read);
-      if (it) ctx.markRead([it.id]);
+
+    openInMoodle: (url) => attempt(() => api.openInMoodle(url)),
+    openFile: (f) => {
+      // Sur l'ordinateur, le fichier est d'abord téléchargé : le message reste affiché pendant ce temps
+      const done = IS_DESKTOP ? toast(t('toast.opening', isolate(f.name)), { sticky: true }) : () => {};
+      return attempt(() => api.openFile({ url: f.url, name: f.name, time: f.time })).finally(done);
     },
-    sync: async () => {
-      try {
-        const r = await api.sync();
-        setState(r.state);
-        toast(r.newItems ? t('toast.found', r.newItems) : t('toast.upToDate'));
-      } catch (e) {
-        toast(cleanErr(e), 'error');
-      }
+    /** Lien trouvé dans un cours ou une annonce : fichier ou page de Moodle (ouverts déjà connecté), sinon le navigateur. */
+    openLink: (url) => {
+      let ours = false;
+      try { ours = new URL(url).host === new URL(state.account.siteUrl).host; } catch { /* adresse incomplète : refusée plus loin */ }
+      if (ours && /\/pluginfile\.php\//.test(url)) return ctx.openFile({ url, name: fileNameOf(url) });
+      return attempt(() => (ours ? api.openInMoodle(url) : api.openExternal(url)));
     },
-    markRead: async (ids) => setFeed(await api.markRead(ids)),
-    markUnread: async (id) => setFeed(await api.markUnread(id)),
-    // Marque comme lu après 2,5 s de survol (comme une boîte mail)
-    markReadSoon: (id) => {
-      if (readTimers.current[id]) return;
-      readTimers.current[id] = setTimeout(() => ctx.markRead([id]), 2500);
+    saveFile: async (f) => { if (await attempt(() => api.saveFile({ url: f.url, name: f.name }))) toast(t('toast.saved')); },
+    /** `list` : [[fichier, activité?], …] — rangés dans un sous-dossier par dossier Moodle. */
+    saveMany: async (list, folderName) => {
+      const files = list.map(([f, m]) => ({ url: f.url, name: f.name, size: f.size, folder: [m && m.modname === 'folder' ? m.name.replace(/\//g, '-') : '', subfolder(f)].filter(Boolean).join('/') }));
+      const done = toast(t('toast.downloading', files.length), { sticky: true });
+      const r = await attempt(() => api.saveMany({ files, folderName })).finally(done);
+      if (r) toast(r.failed ? t('toast.partial', r.saved, r.failed) : t('toast.folderSaved'), { type: r.failed ? 'error' : '' });
     },
-    markModuleRead: (moduleId) => {
-      const ids = feed.filter((i) => i.moduleId === moduleId && !i.read).map((i) => i.id);
-      if (ids.length) ctx.markRead(ids);
-    },
-    openFile: async (f) => {
-      try {
-        if (f.type === 'url') return api.openExternal(f.url);
-        toast(t('toast.opening', f.name));
-        await api.openFile({ url: f.url, name: f.name });
-      } catch (e) { toast(cleanErr(e), 'error'); }
-    },
-    saveFile: async (f) => {
-      try { const p = await api.saveFile({ url: f.url, name: f.name }); if (p) toast(t('toast.saved')); } catch (e) { toast(cleanErr(e), 'error'); }
-    },
-    saveMany: async (files, folderName) => {
-      try {
-        toast(t('toast.downloading', files.length));
-        const p = await api.saveMany({ files: files.map((f) => ({ url: f.url, name: f.name })), folderName });
-        if (p) toast(t('toast.folderSaved'));
-      } catch (e) { toast(cleanErr(e), 'error'); }
+
+    copy: (text, message) => attempt(async () => { await api.copy(text); toast(t(message)); }),
+    copyMyLink: () => attempt(async () => { await api.copy(await api.pairingLink()); toast(t('set.linkCopied')); }),
+    copyToken: () => window.confirm(t('set.mcpConfirm')) && attempt(async () => { await api.copy((await api.exportToken()).token); toast(t('set.mcpCopied')); }),
+    setSettings: (patch) => attempt(async () => { const settings = await api.setSettings(patch); setState((s) => ({ ...s, settings })); }),
+    allowNotifications: () => attempt(async () => { const notifPermission = await api.requestNotifications(); setState((s) => ({ ...s, notifPermission })); }),
+    testNotification: () => attempt(async () => { await api.testNotification(); toast(t('set.notif.sent')); }),
+    logout: (forgetDevice) => {
+      if (!window.confirm(t(forgetDevice ? 'set.forgetConfirm' : 'set.logoutConfirm'))) return;
+      attempt(async () => { const s = await api.logout({ forgetDevice }); restart(); setExpired(null); setState(s); });
     },
   };
 
+  const toastZone = html`<div class="toast-zone" role="status">${toasts.map((x) => html`<div key=${x.id} class=${'toast ' + x.type} onClick=${x.close}>${x.text}</div>`)}</div>`;
+
+  if (fatal) return html`<${Crash} error=${fatal} onRetry=${start} />`;
   if (!state) return null;
   setLang(resolveLang(state.settings?.lang));
-  const changeLang = async (lang) => {
-    const s = await api.setSettings({ lang });
-    setState((st) => ({ ...st, settings: s }));
-  };
 
-  if (!state.loggedIn || expired) {
+  if (!state.loggedIn || expired === 'ask') {
     return html`
-      <${LoginScreen} toast=${toast} onLang=${changeLang} expiredAccount=${expired ? state.account : null} onLoggedIn=${(s) => { setExpired(false); setState(s); setRoute({ view: 'feed' }); }} />
-      ${expired && html`<div style=${{ position: 'fixed', top: '14px', insetInlineEnd: '14px' }}><button class="btn" onClick=${() => setExpired(false)}>${t('app.offline')}</button></div>`}
-      <div class="toast-zone">${toasts.map((t) => html`<div class=${'toast ' + t.type}>${t.text}</div>`)}</div>`;
+      <${LoginScreen} key=${expired ? 'again' : 'first'} onLang=${(lang) => ctx.setSettings({ lang })} expiredAccount=${expired && state.loggedIn ? state.account : null}
+        onOffline=${() => setExpired('offline')} onLoggedIn=${(s) => { restart(); setExpired(null); setState(s); }} />
+      ${toastZone}`;
   }
 
   const course = route.view === 'course' ? ctx.course(route.courseId) : null;
-  const title = course ? course.fullname : t(TITLES[route.view]);
-  const back = history.length && route.view === 'course'
-    ? html`<button class="btn ghost icon-only" title=${t('common.back')} onClick=${() => { const h = [...history]; const prev = h.pop(); setHistory(h); setRoute(prev); }}><${Icon} name="back" cls="flip-rtl" /></button>`
-    : null;
-
+  const title = course ? courseName(course) : t(TITLES[route.view] || 'nav.courses');
+  const backButton = route.view === 'course' && html`<button class="btn ghost icon-only" title=${t('common.back')} onClick=${() => (entry.depth ? back() : go({ view: 'courses' }))}><${Icon} name="back" cls="flip-rtl" /></button>`;
+  const View = VIEWS[route.view];
   let view;
-  if (!data) view = html`<div class="content-inner"><${Empty} icon="refresh" title=${t('app.firstSync')} text=${t('app.firstSyncText')} /></div>`;
-  else if (route.view === 'feed') view = html`<${FeedView} ctx=${ctx} data=${data} feed=${feed} counts=${counts} />`;
-  else if (route.view === 'deadlines') view = html`<${DeadlinesView} ctx=${ctx} data=${data} />`;
-  else if (route.view === 'courses') view = html`<${CoursesView} ctx=${ctx} data=${data} counts=${counts} />`;
-  else if (route.view === 'course') view = html`<${CourseView} ctx=${ctx} data=${data} route=${route} counts=${counts} feed=${feed} />`;
-  else if (route.view === 'files') view = html`<${FilesView} ctx=${ctx} data=${data} counts=${counts} />`;
-  else if (route.view === 'grades') view = html`<${GradesView} ctx=${ctx} data=${data} />`;
+  if (!data) view = html`<${FirstSync} ctx=${ctx} state=${state} />`;
+  else if (course) view = html`<${CourseView} key=${course.id} course=${course} ctx=${ctx} state=${state} route=${route} counts=${counts} />`;
+  else if (View) view = html`<${View} ctx=${ctx} state=${state} counts=${counts} />`;
+  else view = html`<div class="content-inner"><${Empty} icon="book" title=${t('course.notFound')} text=${t('course.notFoundText')}><button class="btn" onClick=${() => go({ view: 'courses' })}>${t('nav.courses')}</button><//></div>`;
 
+  const close = () => setOverlay(null);
   return html`
-    ${progress && html`<div class="sync-bar" style=${{ width: Math.max(4, progress.ratio * 100) + '%' }}></div>`}
+    <${SyncBar} />
     <div class="layout">
-      <${Sidebar} ctx=${ctx} route=${route} data=${data} counts=${counts} account=${state.account ? { ...state.account, demo: state.demo } : null} />
+      <${Sidebar} ctx=${ctx} route=${route} state=${state} counts=${counts} />
       <main class="main">
-        <${Topbar} title=${title} ctx=${ctx} syncing=${!!progress} progress=${progress} lastSync=${state.lastSync} left=${back} />
-        <div class="content" ref=${contentRef}>${view}</div>
+        <${Topbar} title=${title} ctx=${ctx} state=${state} left=${backButton} />
+        <div class="content" ref=${content}>
+          ${data && html`<${SyncNotice} ctx=${ctx} state=${state} expired=${expired === 'offline'} />`}
+          <${Safe} key=${route.view + (route.courseId || '')} ctx=${ctx}>${view}<//>
+        </div>
       </main>
     </div>
     <${BottomNav} ctx=${ctx} route=${route} counts=${counts} />
-    ${pairOpen && html`<${PairingModal} toast=${toast} onClose=${() => setPairOpen(false)} />`}
-    ${palette && html`<${Palette} ctx=${ctx} data=${data} onClose=${() => setPalette(false)} />`}
-    ${settingsOpen && html`<${SettingsModal} state=${state} onClose=${() => setSettingsOpen(false)} onPair=${() => { setSettingsOpen(false); setPairOpen(true); }}
-        onTestNotification=${async () => { try { await api.testNotification(); toast(t('set.notif.sent')); } catch (e) { toast(cleanErr(e), 'error'); } }}
-        onCopyToken=${async () => {
-          if (!window.confirm(t('set.mcpConfirm'))) return;
-          try { const { token } = await api.exportToken(); await api.copy(token); toast(t('set.mcpCopied')); } catch (e) { toast(cleanErr(e), 'error'); }
-        }}
-        onChange=${async (patch) => { const s = await api.setSettings(patch); setState((st) => ({ ...st, settings: s })); }}
-        onLogout=${async (forget) => { setSettingsOpen(false); setState(await api.logout({ forgetDevice: forget })); setRoute({ view: 'feed' }); }} />`}
-    ${announcement && html`<${AnnouncementModal} ctx=${ctx} courseId=${announcement.courseId} id=${announcement.id} onClose=${() => setAnnouncement(null)} />`}
-    <div class="toast-zone">${toasts.map((t) => html`<div class=${'toast ' + t.type}>${t.text}</div>`)}</div>`;
+    ${overlay?.type === 'pairing' && html`<${PairingModal} ctx=${ctx} onClose=${close} />`}
+    ${overlay?.type === 'search' && data && html`<${Palette} ctx=${ctx} onClose=${close} />`}
+    ${overlay?.type === 'settings' && html`<${SettingsModal} state=${state} ctx=${ctx} onClose=${close} />`}
+    ${overlay?.type === 'announcement' && data && html`<${AnnouncementModal} ctx=${ctx} courseId=${overlay.courseId} id=${overlay.id} item=${overlay.item} onClose=${close} />`}
+    ${toastZone}`;
 }
 
-render(html`<${App} />`, document.getElementById('app'));
+/** Dernier filet : une erreur en dehors des écrans (menu, recherche, réglages…) ne laisse pas une page blanche. */
+function Root() {
+  const [error, reset] = useErrorBoundary((e) => console.error(e));
+  return error ? html`<${Crash} error=${error} onRetry=${reset} />` : html`<${App} />`;
+}
+
+render(html`<${Root} />`, document.getElementById('app'));

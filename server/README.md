@@ -19,14 +19,23 @@ A small server that lets a Claude chat (claude.ai, the Claude apps) read your Mo
 
 | Tool | What it returns |
 |---|---|
-| `moodle_overview` | Courses, what's new in the last N days, deadlines in the next 7 days |
+| `moodle_overview` | Current courses, what's new in the last N days, deadlines in the next 7 days |
 | `moodle_whats_new` | New folders/files, updated files, new or edited activities, announcements, grades, notifications since a date |
 | `moodle_deadlines` | Assignments and quizzes to submit (overdue first) |
 | `moodle_list_courses` | Courses with ids, progress, grade, counts |
-| `moodle_course` | Full content of one course (sections, activities, files) |
-| `moodle_announcements` | Teacher announcements with full text |
+| `moodle_course` | Content of one course: teacher's texts and links, activities, files (or a single section of it) |
+| `moodle_announcements` | Teacher announcements with full text and links |
 | `moodle_grades` | Grades and feedback |
-| `moodle_search` | Search course names, activities, file names, announcements |
+| `moodle_search` | Search course names, activities, file names, teachers' texts, announcements |
+
+Good to know:
+
+- **What you did yourself is not news**: your submissions, quiz attempts and completed activities are left out of
+  "what's new", and so are duplicate entries of the announcements forum.
+- **Long answers are shortened** (a single course can hold 1000 files): the answer says what was left out and how to
+  get it, for instance one section at a time.
+- **Moodle down or slow**: the data fetched earlier (up to one day old) is used, with a warning.
+- **Courses of past semesters** are listed separately, so that they don't drown the current ones.
 
 ## Configuration
 

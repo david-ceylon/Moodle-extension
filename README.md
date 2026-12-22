@@ -16,10 +16,10 @@ L'interface est disponible en **français, anglais et hébreu** (en hébreu, ell
 | | |
 |---|---|
 | ✨ **Nouveautés** | Un fil, comme une boîte mail, de tout ce qui a été ajouté depuis votre dernière visite : **nouveaux dossiers**, nouveaux fichiers, fichiers mis à jour, nouvelles activités (devoirs, tests…), annonces des enseignants, notes, notifications. Les éléments non lus sont marqués, et vous pouvez filtrer par type. |
-| 📅 **Échéances** | Les devoirs et tests à rendre, classés « En retard / Aujourd'hui / Demain / Cette semaine / Plus tard », avec un compte à rebours en couleur. |
-| 📚 **Mes cours** | Chaque cours a sa couleur, sa progression, sa moyenne et le nombre de nouveautés. Dans un cours : le contenu par sections (avec un badge **Nouveau**), tous les fichiers dans un tableau triable, les annonces et les notes. |
+| 📅 **Échéances** | Les devoirs et tests à rendre, classés « En retard / Aujourd'hui / Demain / Dans les 7 jours / Plus tard », avec un compte à rebours en couleur. |
+| 📚 **Mes cours** | Chaque cours a sa couleur, sa progression, sa moyenne et le nombre de nouveautés. Dans un cours : le contenu par sections (avec un badge **Nouveau**), y compris les consignes, liens et images que l'enseignant place entre les activités et **l'énoncé joint à un devoir**, tous les fichiers dans un tableau triable, les annonces et les notes. |
 | 📁 **Tous les fichiers** | Tous les documents de tous vos cours, avec recherche et filtres (PDF, Office, archives…). Ouverture en un clic, ou **« Tout télécharger »** pour récupérer un dossier complet. |
-| 🔍 **Recherche** | `Ctrl+K` (ou `⌘K` sur Mac) : recherche instantanée dans les cours, activités, fichiers et annonces. |
+| 🔍 **Recherche** | `Ctrl+K` (ou `⌘K` sur Mac) : recherche instantanée dans les cours, activités, consignes, fichiers et annonces, même avec le clavier en hébreu et sans les accents. |
 | 🔔 **Notifications** | Synchronisation automatique (toutes les 30 min par défaut) et notification du bureau quand quelque chose de nouveau apparaît. |
 | 🌙 **Thème sombre** | Suit le thème du système, ou forcé en clair / sombre dans les réglages. |
 
@@ -75,7 +75,7 @@ C'est exactement le mécanisme de l'appli officielle Moodle : un navigateur int�
 
 Environ **toutes les 30 minutes**, Android réveille une petite tâche de Moodle+. Elle interroge Moodle, compare avec ce qu'elle connaissait déjà et vous prévient :
 
-- **nouveau dossier, nouveaux fichiers, fichier mis à jour, nouvelle activité** (une notification par cours, par ex. « INF301 : 3 nouveautés ») ;
+- **nouveau dossier, nouveaux fichiers, fichier mis à jour, nouvelle activité** (une notification par cours, par ex. « 3 nouveautés · INF301 ») ;
 - **annonce** d'un enseignant ;
 - **nouvelle note** ;
 - **rappels d'échéance** : quand il reste moins de 24 h, puis moins de 2 h. Un devoir déjà rendu disparaît des échéances Moodle, donc il ne déclenche plus de rappel.
@@ -103,10 +103,11 @@ La même interface existe en **web-app installable** : elle s'ouvre comme une vr
 1. Sur l'ordinateur : **Réglages → Connecter mon téléphone**. Un QR code s'affiche.
 2. Sur le téléphone : visez le QR code avec l'**appareil photo** et touchez le lien. Moodle+ s'ouvre, déjà connecté.
 3. Pour l'avoir comme une appli : **Partager → Sur l'écran d'accueil** (iPhone, Safari) ou **⋮ → Installer l'application** (Android, Chrome).
+4. **Sur iPhone seulement** : l'appli de l'écran d'accueil ne partage pas sa mémoire avec Safari, elle demande donc une fois votre lien. Dans Safari : **Réglages → Copier mon lien de connexion**, puis collez-le dans l'appli de l'écran d'accueil.
 
 Ensuite le téléphone parle **directement** à Moodle : l'ordinateur n'a pas besoin de rester allumé. Le jeton est placé après le `#` du lien, donc il n'est jamais envoyé au site qui héberge l'appli. Il reste stocké uniquement dans le téléphone.
 
-> ⚠️ Le QR code donne accès à votre compte Moodle : ne le montrez à personne.
+> ⚠️ Le QR code et le lien de connexion donnent accès à votre compte Moodle : ne les montrez et ne les envoyez à personne.
 
 <img src="docs/qr-code.png" width="560" />
 
@@ -121,7 +122,6 @@ Le workflow **Extension Chrome** reconstruit l'extension à chaque modification 
 ### Application de bureau (Mac, Linux)
 
 Il n'y a pas de version Windows : sur Windows, utilisez l'extension Chrome.
-
 
 1. Sur GitHub, onglet **Actions** → **Application ordinateur** → **Run workflow**.
 2. Après environ 10 minutes, les installateurs sont dans **Releases** (colonne de droite de la page du dépôt) : `.dmg` pour Mac, `.AppImage` pour Linux.
@@ -141,7 +141,7 @@ Le workflow **Appli téléphone** publie la web-app à chaque modification de la
 
 ## Installation pour développer
 
-Il faut [Node.js](https://nodejs.org) (version 18 ou plus récente).
+Il faut [Node.js](https://nodejs.org) (version 22.12 ou plus récente).
 
 ```bash
 git clone <ce dépôt>
@@ -196,6 +196,8 @@ Moodle ne fournit pas de liste fiable de « ce qui a été ajouté ». À chaque
 
 À la toute première connexion, il n'y a pas de photo précédente : l'app affiche donc ce qui date de **moins de 14 jours**.
 
+Pour éviter les fausses nouveautés, un cours que Moodle n'a pas réussi à envoyer garde sa photo précédente, et une activité simplement déplacée ou une vieille annonce qui réapparaît ne sont pas signalées. Un cours, une note ou une activité qui disparaît puis revient n'est pas annoncé une deuxième fois ; seule exception : une activité que l'enseignant a cachée **plus de deux jours**, puis republiée. Si Moodle est en panne ou si vous êtes hors ligne, les dernières données restent affichées, avec l'heure de la dernière synchronisation.
+
 ## Structure du code
 
 ```
@@ -210,23 +212,29 @@ src/
   preload.js               pont sécurisé entre l'interface et le processus principal
   renderer/                interface (Preact + htm, sans compilation), commune ordinateur + téléphone
     index.html, app.js, styles.css
+    format.js              dates, tailles, noms de cours, sens de lecture, recherche (fonctions sans interface, testées à part)
+    i18n.js                traductions (français, anglais, hébreu)
+    web-core.js            stockage et synchro communs (web-app, Android, extension)
     web-bridge.js          version téléphone du pont (stockage navigateur, jumelage par QR code)
   web/                     manifeste, icônes et service worker de la web-app
 scripts/build-web.js       fabrique la web-app dans dist-web/
 .github/workflows/         construction automatique (installateurs + GitHub Pages)
 test/
   sync.test.js             tests unitaires (npm test)
+  robustness.test.js       pannes, coupures, sessions expirées, cours partiellement reçus…
+  random.test.js           scénarios tirés au hasard : rien d'oublié, de répété ni d'inventé
+  format.test.js           traductions, dates, tailles, liens, recherche
   mock-moodle-server.js    faux serveur Moodle avec connexion + 2FA (code 123456)
+  campus.js                grand campus inventé (66 cours, noms en hébreu, un cours de 999 fichiers)
+  e2e-ui.js                interface sur ce campus : hébreu, téléphone, tablette, retour en arrière, hors ligne…
   e2e.js                   test de bout en bout de l'app réelle
   e2e-phone.js             ordinateur (2FA) → QR code → téléphone (émulation iPhone)
   e2e-android.js           connexion directe de l'appli Android (navigateur intégré simulé)
   e2e-extension.js         extension Chrome réelle : connexion 2FA, compteur, tâche de fond, téléchargements
   runner.test.js           tâche d'arrière-plan Android dans un bac à sable « QuickJS »
 src/runner/                tâche d'arrière-plan Android (notifications, rappels d'échéance)
-src/renderer/i18n.js       traductions de l'interface (français, anglais, hébreu)
 server/                    serveur MCP pour le connecteur Claude (OAuth, outils en lecture seule)
 fly.toml                   déploiement du serveur MCP sur Fly.io (machine en veille automatique)
-src/renderer/web-core.js   stockage et synchro communs (web-app, Android, extension)
 extension/                 extension Chrome : manifeste, tâche de fond, icônes
 scripts/build-extension.js fabrique l'extension dans dist-extension/
 android/                   projet Android (Capacitor) : icônes, signature, version
@@ -239,6 +247,7 @@ capacitor.config.json      configuration de l'appli Android (interception de moo
 npm test                     # tests unitaires (détection des nouveautés, client API, jeton…)
 xvfb-run -a node test/e2e.js # (Linux sans écran) lance l'app, se connecte au faux Moodle
                              # en passant par la 2FA, et prend des captures dans screenshots/
+WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js   # interface dans le grand campus inventé
 ```
 
 Vous pouvez aussi lancer le faux Moodle à la main (`node test/mock-moodle-server.js 8099`) puis vous connecter dans l'app à `http://127.0.0.1:8099` (n'importe quel identifiant, code 2FA `123456`).

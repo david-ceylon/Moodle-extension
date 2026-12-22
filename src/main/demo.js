@@ -26,7 +26,7 @@ const TOPICS = {
   106: ['Introduction Scrum', 'User stories', 'Sprints', 'Rétrospectives'],
 };
 
-let cmSeq = 5000;
+let cmSeq = Date.now(); // identifiants jamais réutilisés, même après un redémarrage de la démo
 let extraRound = 0;
 const extras = []; // contenus ajoutés au fil des synchros démo
 
@@ -67,7 +67,7 @@ function buildContents(course, now) {
       },
     ];
     if (i % 2 === 1) {
-      mods.push({ id: base + 3, name: `TP ${Math.ceil(i / 2)} — Mise en pratique`, modname: 'assign', url: `${SITE}/mod/assign/view.php?id=${base + 3}`, description: 'Déposez une archive .zip contenant votre code et un court rapport PDF.', dates: [{ label: 'À rendre', timestamp: t + 14 * D }], contents: [] });
+      mods.push({ id: base + 3, name: `TP ${Math.ceil(i / 2)} — Mise en pratique`, modname: 'assign', url: `${SITE}/mod/assign/view.php?id=${base + 3}`, description: 'Déposez une archive .zip contenant votre code et un court rapport PDF.', dates: [{ label: 'À rendre', timestamp: t + 14 * D }], statement: [pdf(`TP${Math.ceil(i / 2)}_sujet.pdf`, t, 180000)] });
     }
     if (i === 2) mods.push({ id: base + 4, name: `Quiz d'entraînement : ${topic}`, modname: 'quiz', url: `${SITE}/mod/quiz/view.php?id=${base + 4}`, contents: [] });
     if (i === 0) mods.push({ id: base + 5, name: 'Vidéo de la séance (enregistrement)', modname: 'url', url: `${SITE}/mod/url/view.php?id=${base + 5}`, contents: [{ type: 'url', filename: 'Vidéo', fileurl: 'https://example.org/video', timecreated: t, timemodified: t }] });
@@ -96,6 +96,13 @@ function createDemoClient() {
     core_webservice_get_site_info: () => ({ sitename: 'Moodle — Université de Démonstration', siteurl: SITE, userid: 7, fullname: 'Étudiant Démo', firstname: 'Étudiant', userpictureurl: '', release: '4.3 (demo)' }),
     core_enrol_get_users_courses: () => COURSES.map((c) => ({ id: c.id, fullname: c.fullname, displayname: c.fullname, shortname: c.shortname, progress: c.progress, isfavourite: !!c.fav, lastaccess: start - c.id * 3600, summary: '' })),
     core_course_get_contents: ({ courseid }) => buildContents(COURSES.find((c) => c.id === courseid), start),
+    // Énoncés joints aux devoirs : comme sur le vrai Moodle, ils ne sont pas dans le contenu du cours
+    mod_assign_get_assignments: ({ courseids }) => ({
+      courses: courseids.map((id) => ({
+        id: Number(id),
+        assignments: buildContents(COURSES.find((c) => c.id === Number(id)), start).flatMap((s) => s.modules).filter((m) => m.statement).map((m) => ({ cmid: m.id, introattachments: m.statement })),
+      })),
+    }),
     // Modules dont les fichiers ont changé depuis `since` (même forme que l'API Moodle)
     core_course_get_updates_since: ({ courseid, since }) => ({
       instances: buildContents(COURSES.find((c) => c.id === courseid), start)

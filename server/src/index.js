@@ -30,6 +30,7 @@ const { app } = createApp({
   authSecret: env.AUTH_SECRET,
   cacheSeconds: Number(env.CACHE_SECONDS) || 300,
   timeZone: env.TIMEZONE || 'Asia/Jerusalem',
+  onFly: !!env.FLY_APP_NAME,
 });
 
 const port = Number(env.PORT) || 8080;

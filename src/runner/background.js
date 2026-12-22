@@ -23,6 +23,7 @@ var MS = globalThis.MoodleSync;
 var KV_STATE = 'mp.state'; // { account: { siteUrl, token }, settings, lastSync, courses, expiredNotified }
 var KV_SNAP = 'mp.snapshot';
 var KV_SENT = 'mp.reminders';
+var DAY = 86400;
 var HEADERS = { 'User-Agent': 'Mozilla/5.0 (Linux; Android) MoodleMobile Moodle+' };
 
 function kvGet(key) {
@@ -91,6 +92,7 @@ function sendReminders(state, deadlines, courses, now) {
 async function checkMoodle() {
   var state = kvGet(KV_STATE);
   if (!state || !state.account || !state.account.token) return { skipped: 'non connecté' };
+  if (!notificationsOn(state)) return { skipped: 'notifications désactivées' }; // rien à annoncer : on ménage la batterie
   try {
     var net = CapacitorDevice.getNetworkStatus();
     if (net && net.connected === false) return { skipped: 'hors ligne' };
@@ -98,33 +100,45 @@ async function checkMoodle() {
 
   var client = new MC.MoodleClient(state.account.siteUrl, state.account.token, runnerFetch);
   client.extraHeaders = HEADERS;
-  client.fileUrl = function (u) { return u; };
+  // Dans ce moteur, fetch bloque tout et une minuterie en attente retient la tâche : pas de limite de temps ni de pause
+  client.timeout = 0;
+  client.retryDelay = 0;
   var now = Math.floor(Date.now() / 1000);
+  var prevSnap = kvGet(KV_SNAP);
 
   var data;
+  var error = null;
   try {
-    data = await MS.fetchEverything(client, { now: now });
+    data = await MS.fetchEverything(client, { now: now, snapshot: prevSnap, dormantMaxAge: DAY });
   } catch (e) {
-    if (MC.isAuthError(e) && !state.expiredNotified) {
-      state.expiredNotified = true;
-      kvSet(KV_STATE, state);
-      if (notificationsOn(state)) notify([{ key: 'expired', title: say(state, 'expiredTitle'), body: say(state, 'expiredBody') }]);
-    }
-    throw e;
+    error = e;
   }
 
-  var prevSnap = kvGet(KV_SNAP);
+  // L'appli a pu changer de compte, se déconnecter ou modifier les réglages pendant ce temps
+  var token = state.account.token;
+  state = kvGet(KV_STATE);
+  if (!state || !state.account || state.account.token !== token) return { skipped: 'compte modifié' };
+
+  if (error) {
+    if (MC.isAuthError(error) && !state.expiredNotified) {
+      state.expiredNotified = true;
+      kvSet(KV_STATE, state);
+      notify([{ key: 'expired', title: say(state, 'expiredTitle'), body: say(state, 'expiredBody') }]);
+    }
+    throw error;
+  }
+
   var sentNew = 0;
-  if (prevSnap && notificationsOn(state)) {
+  if (prevSnap) {
     var items = MS.filterForNotification(MS.diff(data, prevSnap, state.lastSync || 0, now), state.settings);
     var notes = MS.buildNotifications(items, data, 4, lang(state)).map(function (n, i) { return Object.assign({ key: 'new:' + now + ':' + i }, n); });
     notify(notes);
     sentNew = items.length;
   }
-  kvSet(KV_SNAP, MS.buildSnapshot(data));
+  kvSet(KV_SNAP, MS.buildSnapshot(data, prevSnap, now));
   state.lastSync = now;
   state.expiredNotified = false;
-  state.courses = data.courses.map(function (c) { return { id: c.id, shortname: c.shortname, fullname: c.fullname }; });
+  state.courses = data.courses.map(function (c) { return { id: c.id, tag: c.tag, shortname: c.shortname, fullname: c.fullname }; });
   kvSet(KV_STATE, state);
   var reminders = sendReminders(state, data.deadlines, state.courses, now);
   return { newItems: sentNew, reminders: reminders };
@@ -146,13 +160,17 @@ addEventListener('checkMoodle', handler(checkMoodle));
 
 addEventListener('syncState', handler(function (args) {
   var state = kvGet(KV_STATE) || {};
+  var sameAccount = !!state.account && !!args.account && state.account.siteUrl === args.account.siteUrl && state.account.token === args.account.token;
+  // Une vérification plus récente a pu avoir lieu en arrière-plan : la photo de l'appli ne doit pas la remplacer (nouveautés annoncées deux fois)
+  if (args.snapshot && !(sameAccount && state.lastSync > args.lastSync)) {
+    kvSet(KV_SNAP, args.snapshot);
+    state.lastSync = args.lastSync || 0;
+  }
   state.account = args.account;
   state.settings = args.settings || state.settings || {};
-  state.lastSync = args.lastSync || state.lastSync || 0;
   state.courses = args.courses || state.courses || [];
   state.expiredNotified = false;
   kvSet(KV_STATE, state);
-  if (args.snapshot) kvSet(KV_SNAP, args.snapshot);
   var reminders = sendReminders(state, args.deadlines || [], state.courses, Math.floor(Date.now() / 1000));
   return { stored: true, reminders: reminders };
 }));

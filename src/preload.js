@@ -6,6 +6,7 @@ const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('moodle', {
   platform: 'desktop',
+  os: process.platform,
   getState: () => invoke('state:get'),
   checkSite: (url) => invoke('auth:checkSite', url),
   login: (site) => invoke('auth:login', site),

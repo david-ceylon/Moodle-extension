@@ -35,9 +35,9 @@ async function startServer(moodleOrigin, token, overrides = {}, forcedPublicUrl)
 
 const form = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined)).toString();
 
-async function oauthLogin(base, { password = PASSWORD } = {}) {
+async function oauthLogin(base, { password = PASSWORD, headers = {} } = {}) {
   const reg = await fetch(`${base}/register`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({ client_name: 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
   });
   assert.strictEqual(reg.status, 201);
@@ -47,7 +47,7 @@ async function oauthLogin(base, { password = PASSWORD } = {}) {
   const authorize = new URL(`${base}/authorize`);
   Object.entries({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', resource: `${base}/mcp` })
     .forEach(([k, v]) => authorize.searchParams.set(k, v));
-  const page = await fetch(authorize);
+  const page = await fetch(authorize, { headers });
   const html = await page.text();
   assert.strictEqual(page.status, 200, html);
   assert.match(html, /type="password"/);
@@ -56,7 +56,7 @@ async function oauthLogin(base, { password = PASSWORD } = {}) {
   // The form must be allowed to end on the client's callback (browsers apply form-action to the redirect)
   assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/claude\.ai;/);
   const login = await fetch(`${base}/oauth/login`, {
-    method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
     body: form({ client_id: client.client_id, redirect_uri: REDIRECT, state: 'xyz', code_challenge: challenge, scope: '', resource: `${base}/mcp`, password }),
   });
   return { client, verifier, login };
@@ -99,6 +99,12 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     // Right password -> redirect with code and state
     const { client, verifier, login } = await oauthLogin(base);
     assert.strictEqual(login.status, 302);
+    // A malformed request is refused properly (not a server error)
+    const malformed = await fetch(`${base}/oauth/login`, {
+      method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: form({ client_id: client.client_id, redirect_uri: REDIRECT, code_challenge: 'x', resource: 'not a url', password: PASSWORD }),
+    });
+    assert.strictEqual(malformed.status, 400);
     const back = new URL(login.headers.get('location'));
     assert.strictEqual(back.origin + back.pathname, REDIRECT);
     assert.strictEqual(back.searchParams.get('state'), 'xyz');
@@ -142,6 +148,8 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     const course = parse(await call('moodle_course', { course: 'Algorithmique' }));
     assert.strictEqual(course.short_name, 'INF301');
     assert.ok(course.sections.length > 3);
+    const section = parse(await call('moodle_course', { course: course.id, section: course.sections[1].name }));
+    assert.deepStrictEqual(section.sections, [course.sections[1]]);
     const ambiguous = await call('moodle_course', { course: 'zzz-unknown' });
     assert.strictEqual(ambiguous.isError, true);
     assert.match(ambiguous.content[0].text, /No course matches/);
@@ -180,6 +188,22 @@ test('login is rate limited after repeated wrong passwords', async () => {
     let last;
     for (let i = 0; i < 11; i++) last = (await oauthLogin(base, { password: 'wrong' })).login.status;
     assert.strictEqual(last, 429);
+  } finally {
+    server.close();
+    moodle.close();
+  }
+});
+
+test('on Fly.io, wrong passwords typed by someone else do not lock the owner out', async () => {
+  const moodle = await mockMoodle.start();
+  const { server, base } = await startServer(`http://127.0.0.1:${moodle.address().port}`, moodle.TOKEN, { onFly: true });
+  // What Fly's proxy sends: the visitor, then the address of the app itself
+  const from = (ip) => ({ 'fly-client-ip': ip, 'x-forwarded-for': `${ip}, 192.0.2.1` });
+  try {
+    let last;
+    for (let i = 0; i < 11; i++) last = (await oauthLogin(base, { password: 'wrong', headers: from('198.51.100.7') })).login.status;
+    assert.strictEqual(last, 429);
+    assert.strictEqual((await oauthLogin(base, { headers: from('203.0.113.9') })).login.status, 302);
   } finally {
     server.close();
     moodle.close();

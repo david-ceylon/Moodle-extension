@@ -47,8 +47,11 @@ form{background:#fff;padding:28px;border-radius:12px;width:300px;box-shadow:0 4p
 input,button{width:100%;padding:10px;margin-top:10px;box-sizing:border-box}button{background:#1d4ed8;color:#fff;border:0;border-radius:6px}</style>
 </head><body>${body}</body></html>`;
 
-function start(port = 0) {
-  const client = createDemoClient();
+/**
+ * `client` : d'où viennent les cours (la démo, ou le grand campus inventé de campus.js).
+ * Pannes simulées : server.down (Moodle répond une erreur 503), server.expired (jeton refusé), server.slow (ms d'attente par appel).
+ */
+function start(port = 0, client = createDemoClient()) {
   const server = http.createServer(async (req, res) => {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const url = new URL(req.url, origin);
@@ -95,10 +98,12 @@ function start(port = 0) {
       return send(200, page(`<form method="post"><h3>Double authentification</h3><p>Code reçu par SMS :</p><input name="code" placeholder="123456"><button>Valider</button></form>`));
     }
     if (url.pathname === '/webservice/rest/server.php') {
+      if (server.slow) await new Promise((r) => { setTimeout(r, server.slow); });
+      if (server.down) return send(503, 'Service indisponible', { 'access-control-allow-origin': '*' });
       const args = unflatten(new URLSearchParams(await readBody(req)));
       // Comme le vrai Moodle : l'API Web Services autorise les appels depuis une autre origine (CORS)
       const json = (o) => send(200, JSON.stringify(o).split(DEMO_SITE).join(origin), { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-      if (args.wstoken !== TOKEN) return json({ exception: 'moodle_exception', errorcode: 'invalidtoken', message: 'Jeton invalide' });
+      if (args.wstoken !== TOKEN || server.expired) return json({ exception: 'moodle_exception', errorcode: 'invalidtoken', message: 'Jeton invalide' });
       const { wstoken, wsfunction, moodlewsrestformat, ...rest } = args;
       if (wsfunction === 'tool_mobile_get_autologin_key') return json({ key: 'k', autologinurl: `${origin}/admin/tool/mobile/autologin.php` });
       try {

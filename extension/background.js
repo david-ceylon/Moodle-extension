@@ -13,7 +13,8 @@ const S = self.MoodleSync;
 const db = self.MoodleWebCore.openKV();
 const ALARM = 'moodle-check';
 const APP = chrome.runtime.getURL('app.html');
-const DEFAULTS = { autoSyncMinutes: 30, notifications: true, notifyContent: true, notifyAnnouncements: true, notifyGrades: true, notifyReminders: true };
+const DAY = 86400;
+const DEFAULTS = { autoSyncMinutes: 30, notifications: true, ...S.DEFAULT_NOTIFY };
 const SMALL = {
   fr: { expiredTitle: 'Moodle+ : reconnexion nécessaire', expiredBody: 'Votre session Moodle a expiré. Ouvrez Moodle+ pour vous reconnecter.', testTitle: 'Moodle+ : notifications activées ✓', testBody: 'Vous serez prévenu des nouveaux fichiers, annonces, notes et échéances.' },
   en: { expiredTitle: 'Moodle+: please sign in again', expiredBody: 'Your Moodle session expired. Open Moodle+ to sign in again.', testTitle: 'Moodle+: notifications enabled ✓', testBody: 'You’ll be told about new files, announcements, grades and deadlines.' },
@@ -28,7 +29,7 @@ const say = (s, k) => (SMALL[lang(s)] || SMALL.fr)[k];
 
 /** Crée les notifications et attend qu'elles existent (Chrome peut endormir le service worker juste après). */
 function notify(list) {
-  return Promise.all((list || []).map((n) => chrome.notifications.create(n.key ? 'mp-' + n.key : '', {
+  return Promise.all((list || []).map((n) => chrome.notifications.create('mp-' + n.key, {
     type: 'basic',
     iconUrl: 'icons/icon-128.png',
     title: n.title,
@@ -47,64 +48,86 @@ function setBadge(feed) {
 async function schedule() {
   await chrome.alarms.clear(ALARM);
   const acc = await db.get('account');
-  if (!acc || acc.demo) return setBadge([]);
+  setBadge(acc ? await db.get('feed') : []);
+  if (!acc || acc.demo) return;
   const s = await settings();
   // Même avec la synchro désactivée, on garde une vérification toutes les 30 min pour les rappels d'échéance
   chrome.alarms.create(ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, s.autoSyncMinutes || 30) });
-  setBadge(await db.get('feed'));
 }
 
 async function reminders(data, s) {
-  if (!s.notifications || s.notifyReminders === false || !data) return 0;
-  const r = S.dueReminders(data.deadlines, (await db.get('sentReminders')) || {}, Math.floor(Date.now() / 1000), data, lang(s));
-  await db.set('sentReminders', r.sent);
-  await notify(r.reminders);
-  return r.reminders.length;
+  if (!s.notifications || !s.notifyReminders || !data) return 0;
+  let due = [];
+  await db.update(['sentReminders'], (cur) => {
+    const r = S.dueReminders(data.deadlines, cur.sentReminders || {}, Math.floor(Date.now() / 1000), data, lang(s));
+    due = r.reminders;
+    return { sentReminders: r.sent };
+  });
+  await notify(due);
+  return due.length;
+}
+
+/** Session expirée : un seul avertissement, jusqu'à la prochaine synchronisation réussie. */
+async function warnExpired(s) {
+  let already = false;
+  await db.update(['expiredNotified'], (cur) => { already = !!cur.expiredNotified; return { expiredNotified: true }; });
+  if (!already && s.notifications) await notify([{ key: 'expired', title: say(s, 'expiredTitle'), body: say(s, 'expiredBody') }]);
+}
+
+/** Vérifie Moodle. `minAge` : ne réinterroge pas le site si la dernière synchronisation date de moins de `minAge` secondes. */
+async function checkNow(minAge) {
+  const acc = await db.get('account');
+  if (!acc || acc.demo) return { skipped: true };
+  const s = await settings();
+  let data = await db.get('data');
+  let newItems = 0;
+  const age = Date.now() / 1000 - ((await db.get('lastSync')) || 0);
+  if (s.autoSyncMinutes && age >= minAge) {
+    try {
+      const r = await self.MoodleWebCore.syncOnce({ db, client: new MoodleClient(acc.siteUrl, acc.token), dormantMaxAge: DAY });
+      data = r.data;
+      if (!r.first && s.notifications) {
+        const items = S.filterForNotification(r.newItems, s);
+        newItems = items.length;
+        await notify(S.buildNotifications(items, data, 4, lang(s)).map((n, i) => ({ key: `new:${Date.now()}:${i}`, ...n })));
+      }
+      setBadge(r.feed);
+      chrome.runtime.sendMessage({ type: 'synced' }).catch(() => {}); // onglet ouvert → il se rafraîchit
+    } catch (e) {
+      if (isAuthError(e)) await warnExpired(s);
+    }
+  }
+  return { newItems, reminders: await reminders(data, s) };
 }
 
 let checking = null;
-async function check() {
+function check(minAge = 0) {
   if (checking) return checking;
-  checking = (async () => {
-    const acc = await db.get('account');
-    if (!acc || acc.demo) return { skipped: true };
-    const s = await settings();
-    let data = await db.get('data');
-    let newItems = 0;
-    if (s.autoSyncMinutes !== 0) {
-      try {
-        const r = await self.MoodleWebCore.syncOnce({ db, client: new MoodleClient(acc.siteUrl, acc.token) });
-        data = r.data;
-        await db.set('expiredNotified', false);
-        if (r.prevSnap && s.notifications) {
-          const items = S.filterForNotification(r.newItems, s);
-          newItems = items.length;
-          await notify(S.buildNotifications(items, data, 4, lang(s)).map((n, i) => ({ key: `new:${Date.now()}:${i}`, ...n })));
-        }
-        setBadge(r.feed);
-        chrome.runtime.sendMessage({ type: 'synced' }).catch(() => {}); // onglet ouvert → il se rafraîchit
-      } catch (e) {
-        if (isAuthError(e) && !(await db.get('expiredNotified'))) {
-          await db.set('expiredNotified', true);
-          if (s.notifications) await notify([{ key: 'expired', title: say(s, 'expiredTitle'), body: say(s, 'expiredBody') }]);
-        }
-      }
-    }
-    return { newItems, reminders: await reminders(data, s) };
-  })();
-  try { return await checking; } finally { checking = null; }
+  // Chrome arrête cette tâche après 30 s sans activité, et attendre une réponse de Moodle ne compte pas : on se manifeste
+  const keepAwake = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}); }, 20000);
+  checking = checkNow(minAge).finally(() => { clearInterval(keepAwake); checking = null; });
+  return checking;
 }
 
-async function openApp() {
+/** Ouvre l'onglet Moodle+ (ou ramène celui qui est déjà ouvert), sur l'écran `route` s'il est précisé. */
+async function openApp(route) {
   try {
     const tabs = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [APP] });
     if (tabs.length && tabs[0].tabId >= 0) {
       const tab = await chrome.tabs.update(tabs[0].tabId, { active: true });
       await chrome.windows.update(tab.windowId, { focused: true });
+      if (route) chrome.runtime.sendMessage({ type: 'navigate', route }).catch(() => {});
       return;
     }
   } catch { /* on ouvre un nouvel onglet */ }
+  if (route) await db.set('route', route); // lu par la page à son ouverture
   chrome.tabs.create({ url: APP });
+}
+
+/** Écran correspondant à une notification, d'après son identifiant. */
+function routeFor(id) {
+  if (id.startsWith('mp-new:')) return { view: 'feed' };
+  return /^mp-\d+:(24|2)$/.test(id) ? { view: 'deadlines' } : null;
 }
 
 chrome.runtime.onInstalled.addListener((details) => {
@@ -112,13 +135,13 @@ chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') chrome.tabs.create({ url: APP });
 });
 chrome.runtime.onStartup.addListener(schedule);
-chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === ALARM) check(); });
-chrome.action.onClicked.addListener(openApp);
-chrome.notifications.onClicked.addListener((id) => { openApp(); chrome.notifications.clear(id); });
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === ALARM) check(120).catch(() => {}); });
+chrome.action.onClicked.addListener(() => openApp());
+chrome.notifications.onClicked.addListener((id) => { openApp(routeFor(id)); chrome.notifications.clear(id); });
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (!msg) return false;
   if (msg.type === 'schedule') schedule();
   if (msg.type === 'test') settings().then((s) => notify([{ key: 'test', title: say(s, 'testTitle'), body: say(s, 'testBody') }]));
-  if (msg.type === 'check') { check().then(reply); return true; }
+  if (msg.type === 'check') { check().then(reply, () => reply(null)); return true; }
   return false;
 });
