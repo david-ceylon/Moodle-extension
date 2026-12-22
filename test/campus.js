@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Grand campus INVENTÉ (aucune donnée réelle) pour essayer l'appli dans les conditions d'un vrai étudiant :
- * 66 cours sur 4 ans, noms en hébreu précédés d'un code, noms « abrégés » interminables, un cours de 990 fichiers,
- * notes contenant du HTML, annonces avec tableaux et liens ou sans texte, échéances en retard, aujourd'hui, demain…
- * Même API que le client de démonstration : call(fonction, arguments).
+ * Large INVENTED campus (no real data) to try the app in the conditions of a real student:
+ * 66 courses over 4 years, Hebrew names preceded by a code, endless "short" names, a course with 990 files,
+ * grades holding HTML, announcements with tables and links or without text, deadlines overdue, today, tomorrow…
+ * Names and texts mix Hebrew, French and English on purpose: accents and reading direction are part of what is tested.
  */
-const SITE = 'https://moodle.demo-universite.fr';
+const SITE = 'https://moodle.demo-university.example';
 const H = 3600;
 const D = 86400;
 
@@ -17,7 +17,7 @@ const SUBJECTS = [
 const FILE_NAMES = [
   'סיכום  הרצאה', 'דף עבודה', 'Fiche de lecture', 'מצגת שיעור', 'Annexe', 'תרגיל בית', 'Corrigé', 'טבלת נתונים',
 ];
-const LONG_NAME = 'הרצאה 3 - עולם הצמחים הימיים ומחזור החיים שלהם - חלק'; // ces noms ne diffèrent que par la fin
+const LONG_NAME = 'הרצאה 3 - עולם הצמחים הימיים ומחזור החיים שלהם - חלק'; // these names only differ at the end
 const TYPES = [['pdf', 'application/pdf'], ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'], ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], ['pdf', 'application/pdf'], ['xlsx', 'application/vnd.ms-excel'], ['zip', 'application/zip']];
 
 function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66, bigCourse = 990 } = {}) {
@@ -38,9 +38,9 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
   const grades = {};
   const discussions = {};
   const forums = [];
-  const changes = {}; // journal des modifications de Moodle (core_course_get_updates_since), par cours
+  const changes = {}; // Moodle's change log (core_course_get_updates_since), by course
   for (let i = 0; i < total; i++) {
-    const year = Math.floor(i / Math.ceil(total / 4)); // 0 : cette année, 3 : il y a trois ans
+    const year = Math.floor(i / Math.ceil(total / 4)); // 0: this year, 3: three years ago
     const cid = 300 + i;
     const subject = SUBJECTS[i % SUBJECTS.length] + (i >= SUBJECTS.length ? ` ${1 + Math.floor(i / SUBJECTS.length)}` : '');
     const fullname = `${100001 + i * 37}.${1 + (i % 2)}.${2000 + i} - ${subject}`;
@@ -57,7 +57,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         modules: [
           mod('forum', i % 2 ? 'לוח מודעות' : 'Annonces'),
           mod('url', i % 2 ? 'חדר זום' : 'Salle Zoom', { contents: [{ type: 'url', filename: 'zoom', filepath: null, fileurl: 'https://zoom.exemple.test/j/123456', timemodified: t(1), timecreated: null, filesize: 0 }] }),
-          mod('label', 'Texte', { description: '<div><p>השיעורים מוקלטים. <a href="https://exemple.test/enregistrements">הקלטות</a></p><p><img src="https://moodle.demo-universite.fr/webservice/pluginfile.php/9001/mod_label/intro/horaires.png"></p></div>' }),
+          mod('label', 'Texte', { description: '<div><p>השיעורים מוקלטים. <a href="https://exemple.test/enregistrements">הקלטות</a></p><p><img src="https://moodle.demo-university.example/webservice/pluginfile.php/9001/mod_label/intro/horaires.png"></p></div>' }),
           mod('label', '', { description: '<hr>' }),
         ],
       },
@@ -66,7 +66,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         modules: [
           mod('resource', 'מצגת פתיחה', { contents: [file(1, recent(20))] }),
           mod('folder', 'חומרי קריאה', { contents: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => file(k, recent(k + 1))) }),
-          mod('page', 'הנחיות  כלליות', { description: '<p>קראו לפני השיעור הראשון. <a href="https://exemple.test/guide">המדריך המלא</a></p><p><img src="https://moodle.demo-universite.fr/webservice/pluginfile.php/9002/mod_page/intro/plan.png" alt=""></p>' }),
+          mod('page', 'הנחיות  כלליות', { description: '<p>קראו לפני השיעור הראשון. <a href="https://exemple.test/guide">המדריך המלא</a></p><p><img src="https://moodle.demo-university.example/webservice/pluginfile.php/9002/mod_page/intro/plan.png" alt=""></p>' }),
         ],
       },
       {
@@ -77,7 +77,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
         ],
       },
     ];
-    // Section verrouillée : Moodle n'en donne que le nom et la raison
+    // Locked section: Moodle only gives its name and the reason
     if (i % 2 === 0) sections.push({ id: id(), section: 3, name: 'שבוע 2 — Les marées', summary: '', uservisible: false, availabilityinfo: '<p>Disponible à partir du <strong>3 mars</strong></p>', modules: [] });
     if (i === 1) {
       sections.push({
@@ -122,7 +122,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
     core_webservice_get_site_info: () => ({ sitename: 'קמפוס  הצפון &amp; Cie', siteurl: SITE, release: '4.5.2', userid: 77, fullname: 'נועה Lefèvre', firstname: 'נועה', userpictureurl: `${SITE}/theme/image.php/boost/core/1/u/f1` }),
     core_enrol_get_users_courses: () => courses,
     core_course_get_contents: ({ courseid }) => contents[courseid] || [],
-    // Énoncés joints et consignes des devoirs : donnés à part, comme sur le vrai Moodle
+    // Attached files and instructions of assignments: given separately, as on the real Moodle
     mod_assign_get_assignments: ({ courseids }) => ({
       courses: courseids.map((cid) => ({
         id: cid, assignments: (contents[cid] || []).flatMap((s) => s.modules).filter((m) => m.statement).map((m) => ({ cmid: m.id, intro: '<p>להגיש קובץ PDF אחד. <a href="https://exemple.test/bareme">קריטריונים</a></p>', introattachments: m.statement })),
@@ -146,7 +146,7 @@ function createCampus({ now = Math.floor(Date.now() / 1000), courses: total = 66
       if (!handlers[fn]) throw Object.assign(new Error('Fonction absente'), { code: 'invalidfunction' });
       return handlers[fn](args || {});
     },
-    /** Un enseignant ajoute un fichier dans le premier cours. */
+    /** A teacher adds a file to the first course. */
     publishSomething() {
       contents[300][1].modules.push(mod('resource', 'דף חדש — Nouvelle fiche', { contents: [file(id(), Math.floor(Date.now() / 1000))] }));
     },

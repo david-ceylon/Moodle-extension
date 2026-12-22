@@ -1,21 +1,21 @@
 'use strict';
 /**
- * Tâche d'arrière-plan de l'appli Android (plugin Capacitor « Background Runner »).
+ * Background task of the Android app (Capacitor "Background Runner" plugin).
  *
- * Android l'exécute environ toutes les 30 minutes, MÊME APPLI FERMÉE, dans un petit moteur
- * JavaScript séparé (QuickJS) : pas de page, pas de DOM, pas d'IndexedDB, pas d'URL / URLSearchParams.
- * Elle réutilise la même logique que l'appli (MoodleClientLib + MoodleSync, ajoutés avant ce fichier
- * par scripts/build-web.js) :
- *   1. récupère vos cours sur Moodle ;
- *   2. compare avec la dernière photo connue → notification « nouveau dossier / fichier / annonce / note » ;
- *   3. envoie les rappels d'échéance (moins de 24 h, puis moins de 2 h).
+ * Android runs it about every 30 minutes, EVEN WITH THE APP CLOSED, in a small separate
+ * JavaScript engine (QuickJS): no page, no DOM, no IndexedDB, no URL / URLSearchParams.
+ * It uses the same logic as the app (MoodleClientLib + MoodleSync, added before this file
+ * by scripts/build-web.js):
+ *   1. fetches your courses on Moodle;
+ *   2. compares with the last known snapshot → "new folder / file / announcement / grade" notification;
+ *   3. sends the deadline reminders (less than 24 h, then less than 2 h).
  *
- * Événements :
- *   checkMoodle  → lancé par Android périodiquement (voir capacitor.config.json)
- *   syncState    → envoyé par l'appli après chaque synchronisation (compte, photo, réglages, échéances)
- *   settings     → réglages modifiés dans l'appli
- *   logout       → déconnexion : on efface tout
- *   test         → notification de test (bouton dans les réglages)
+ * Events:
+ *   checkMoodle  → run by Android at regular intervals (see capacitor.config.json)
+ *   syncState    → sent by the app after each sync (account, snapshot, settings, deadlines)
+ *   settings     → settings changed in the app
+ *   logout       → signed out: everything is erased
+ *   test         → test notification (button in the settings)
  */
 
 var MC = globalThis.MoodleClientLib;
@@ -39,7 +39,7 @@ function kvSet(key, value) {
   CapacitorKV.set(key, JSON.stringify(value));
 }
 
-/** fetch du moteur d'arrière-plan → objet compatible avec MoodleClient ({ ok, status, text() }). */
+/** fetch of the background engine → object that MoodleClient understands ({ ok, status, text() }). */
 async function runnerFetch(url, opts) {
   var res = await fetch(url, { method: opts.method, headers: opts.headers, body: opts.body });
   var status = res.status;
@@ -61,7 +61,7 @@ function notify(list) {
       body: n.body,
       largeBody: n.largeBody || n.body,
       autoCancel: true,
-      smallIcon: 'ic_stat_moodleplus', // res/drawable-*/ic_stat_moodleplus.png (silhouette « M+ » blanche)
+      smallIcon: 'ic_stat_moodleplus', // res/drawable-*/ic_stat_moodleplus.png (white "M+" outline)
     };
   }));
 }
@@ -91,16 +91,16 @@ function sendReminders(state, deadlines, courses, now) {
 
 async function checkMoodle() {
   var state = kvGet(KV_STATE);
-  if (!state || !state.account || !state.account.token) return { skipped: 'non connecté' };
-  if (!notificationsOn(state)) return { skipped: 'notifications désactivées' }; // rien à annoncer : on ménage la batterie
+  if (!state || !state.account || !state.account.token) return { skipped: 'not signed in' };
+  if (!notificationsOn(state)) return { skipped: 'notifications off' }; // nothing to announce: spare the battery
   try {
     var net = CapacitorDevice.getNetworkStatus();
     if (net && net.connected === false) return { skipped: 'hors ligne' };
-  } catch (e) { /* info indisponible : on tente quand même */ }
+  } catch (e) { /* unknown: try anyway */ }
 
   var client = new MC.MoodleClient(state.account.siteUrl, state.account.token, runnerFetch);
   client.extraHeaders = HEADERS;
-  // Dans ce moteur, fetch bloque tout et une minuterie en attente retient la tâche : pas de limite de temps ni de pause
+  // In this engine, fetch blocks everything and a pending timer holds the task: no time limit and no pause
   client.timeout = 0;
   client.retryDelay = 0;
   var now = Math.floor(Date.now() / 1000);
@@ -114,10 +114,10 @@ async function checkMoodle() {
     error = e;
   }
 
-  // L'appli a pu changer de compte, se déconnecter ou modifier les réglages pendant ce temps
+  // Meanwhile, the app may have changed account, signed out or changed the settings
   var token = state.account.token;
   state = kvGet(KV_STATE);
-  if (!state || !state.account || state.account.token !== token) return { skipped: 'compte modifié' };
+  if (!state || !state.account || state.account.token !== token) return { skipped: 'account changed' };
 
   if (error) {
     if (MC.isAuthError(error) && !state.expiredNotified) {
@@ -150,8 +150,8 @@ function handler(fn) {
       .then(function () { return fn(args || {}); })
       .then(function (r) { resolve(r || {}); })
       .catch(function (e) {
-        console.error('Moodle+ arrière-plan : ' + (e && e.message ? e.message : e));
-        resolve({ error: String(e && e.message ? e.message : e) }); // toujours terminer, sinon Android tue la tâche
+        console.error('Moodle+ background task: ' + (e && e.message ? e.message : e));
+        resolve({ error: String(e && e.message ? e.message : e) }); // always finish, otherwise Android kills the task
       });
   };
 }
@@ -161,7 +161,7 @@ addEventListener('checkMoodle', handler(checkMoodle));
 addEventListener('syncState', handler(function (args) {
   var state = kvGet(KV_STATE) || {};
   var sameAccount = !!state.account && !!args.account && state.account.siteUrl === args.account.siteUrl && state.account.token === args.account.token;
-  // Une vérification plus récente a pu avoir lieu en arrière-plan : la photo de l'appli ne doit pas la remplacer (nouveautés annoncées deux fois)
+  // A more recent check may have taken place in the background: the app's snapshot must not replace it (news announced twice)
   if (args.snapshot && !(sameAccount && state.lastSync > args.lastSync)) {
     kvSet(KV_SNAP, args.snapshot);
     state.lastSync = args.lastSync || 0;

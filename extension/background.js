@@ -1,10 +1,10 @@
 'use strict';
 /**
- * Tâche de fond de l'extension Chrome Moodle+ (service worker).
- *  - Clic sur l'icône → ouvre (ou ramène) l'onglet Moodle+.
- *  - Toutes les 30 min (réglable), même onglet fermé tant que Chrome tourne : synchronise Moodle,
- *    met à jour le compteur sur l'icône et envoie les notifications (nouveautés + rappels d'échéance).
- * Même logique et même stockage (IndexedDB) que la page : moodle-client.js, sync.js, web-core.js.
+ * Background task of the Moodle+ Chrome extension (service worker).
+ *  - Click on the icon → opens (or brings back) the Moodle+ tab.
+ *  - Every 30 min (adjustable), even with the tab closed as long as Chrome runs: syncs Moodle,
+ *    updates the counter on the icon and sends the notifications (news + deadline reminders).
+ * Same logic and same storage (IndexedDB) as the page: moodle-client.js, sync.js, web-core.js.
  */
 importScripts('shared/moodle-client.js', 'shared/sync.js', 'shared/web-core.js');
 
@@ -27,7 +27,7 @@ async function settings() {
 const lang = (s) => s.lang || (/^(he|iw)/.test(self.navigator.language || '') ? 'he' : 'fr');
 const say = (s, k) => (SMALL[lang(s)] || SMALL.fr)[k];
 
-/** Crée les notifications et attend qu'elles existent (Chrome peut endormir le service worker juste après). */
+/** Creates the notifications and waits until they exist (Chrome may put the service worker to sleep right after). */
 function notify(list) {
   return Promise.all((list || []).map((n) => chrome.notifications.create('mp-' + n.key, {
     type: 'basic',
@@ -44,14 +44,14 @@ async function setBadge(feed) {
   chrome.action.setBadgeText({ text: n ? (n > 99 ? '99+' : String(n)) : '' });
 }
 
-/** (Re)programme la vérification périodique selon le compte et les réglages. */
+/** (Re)schedules the regular check according to the account and the settings. */
 async function schedule() {
   await chrome.alarms.clear(ALARM);
   const acc = await db.get('account');
   await setBadge(acc ? await db.get('feed') : []);
   if (!acc || acc.demo) return;
   const s = await settings();
-  // Même avec la synchro désactivée, on garde une vérification toutes les 30 min pour les rappels d'échéance
+  // Even with automatic sync turned off, a check every 30 min is kept for the deadline reminders
   chrome.alarms.create(ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, s.autoSyncMinutes || 30) });
 }
 
@@ -67,14 +67,14 @@ async function reminders(data, s) {
   return due.length;
 }
 
-/** Session expirée : un seul avertissement, jusqu'à la prochaine synchronisation réussie. */
+/** Expired session: a single warning, until the next successful sync. */
 async function warnExpired(s) {
   let already = false;
   await db.update(['expiredNotified'], (cur) => { already = !!cur.expiredNotified; return { expiredNotified: true }; });
   if (!already && s.notifications) await notify([{ key: 'expired', title: say(s, 'expiredTitle'), body: say(s, 'expiredBody') }]);
 }
 
-/** Vérifie Moodle. `minAge` : ne réinterroge pas le site si la dernière synchronisation date de moins de `minAge` secondes. */
+/** Checks Moodle. `minAge`: doesn't ask the site again if the last sync is less than `minAge` seconds old. */
 async function checkNow(minAge) {
   const acc = await db.get('account');
   if (!acc || acc.demo) return { skipped: true };
@@ -92,7 +92,7 @@ async function checkNow(minAge) {
         await notify(S.buildNotifications(items, data, 4, lang(s)).map((n, i) => ({ key: `new:${Date.now()}:${i}`, ...n })));
       }
       await setBadge(r.feed);
-      chrome.runtime.sendMessage({ type: 'synced' }).catch(() => {}); // onglet ouvert → il se rafraîchit
+      chrome.runtime.sendMessage({ type: 'synced' }).catch(() => {}); // open tab → it refreshes itself
     } catch (e) {
       if (isAuthError(e)) await warnExpired(s);
     }
@@ -103,13 +103,13 @@ async function checkNow(minAge) {
 let checking = null;
 function check(minAge = 0) {
   if (checking) return checking;
-  // Chrome arrête cette tâche après 30 s sans activité, et attendre une réponse de Moodle ne compte pas : on se manifeste
+  // Chrome stops this task after 30 s without activity, and waiting for an answer from Moodle doesn't count: show a sign of life
   const keepAwake = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}); }, 20000);
   checking = checkNow(minAge).finally(() => { clearInterval(keepAwake); checking = null; });
   return checking;
 }
 
-/** Ouvre l'onglet Moodle+ (ou ramène celui qui est déjà ouvert), sur l'écran `route` s'il est précisé. */
+/** Opens the Moodle+ tab (or brings back the one already open), on the screen `route` if there is one. */
 async function openApp(route) {
   try {
     const tabs = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [APP] });
@@ -119,12 +119,12 @@ async function openApp(route) {
       if (route) chrome.runtime.sendMessage({ type: 'navigate', route }).catch(() => {});
       return;
     }
-  } catch { /* on ouvre un nouvel onglet */ }
-  if (route) await db.set('route', route); // lu par la page à son ouverture
+  } catch { /* open a new tab */ }
+  if (route) await db.set('route', route); // read by the page when it opens
   chrome.tabs.create({ url: APP });
 }
 
-/** Écran correspondant à une notification, d'après son identifiant. */
+/** Screen matching a notification, from its identifier. */
 function routeFor(id) {
   if (id.startsWith('mp-new:')) return { view: 'feed' };
   return /^mp-\d+:(24|2)$/.test(id) ? { view: 'deadlines' } : null;

@@ -1,5 +1,5 @@
-// Remplaçants minimaux pour le moteur JavaScript d'arrière-plan d'Android (QuickJS),
-// qui ne fournit ni URLSearchParams ni URL. Seul ce dont MoodleClient a besoin est implémenté.
+// Minimal replacements for Android's background JavaScript engine (QuickJS),
+// which has neither URLSearchParams nor URL. Only what MoodleClient needs is implemented.
 if (typeof globalThis.URLSearchParams === 'undefined') {
   globalThis.URLSearchParams = function URLSearchParams() { this._p = []; };
   globalThis.URLSearchParams.prototype.append = function (k, v) { this._p.push([String(k), String(v)]); };

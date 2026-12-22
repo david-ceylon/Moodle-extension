@@ -1,31 +1,31 @@
 'use strict';
 /**
- * Synchronisation : récupère tout ce qui compte sur Moodle, le met en forme pour l'interface,
- * puis compare avec la synchronisation précédente pour produire le fil des nouveautés.
+ * Sync: fetches everything that matters on Moodle, shapes it for the interface,
+ * then compares it with the previous sync to produce the "what's new" feed.
  *
- * Fonctions pures (pas d'Electron ici) → testables avec `npm test`.
+ * Pure functions (no Electron here) → testable with `npm test`.
  *
- * Règle d'or : une panne passagère (réseau, serveur surchargé…) ne doit JAMAIS faire croire qu'un contenu a
- * disparu, sinon tout le cours réapparaît comme « nouveau » à la synchronisation suivante.
+ * Golden rule: a temporary failure (network, overloaded server…) must NEVER suggest that some content
+ * has disappeared, otherwise the whole course shows up as "new" at the next sync.
  */
 
-// Même fichier partout : `require` sur l'ordinateur et le serveur, variable globale ailleurs.
+// Same file everywhere: `require` on the computer and the server, global variable elsewhere.
 const ClientLib = typeof module !== 'undefined' && module.exports ? require('./moodle-client') : globalThis.MoodleClientLib;
 
 const DAY = 86400;
-const FIRST_SYNC_WINDOW = 14 * DAY; // à la 1re synchro, on considère « nouveau » ce qui date de moins de 14 jours
-const TEXT_MAX = 5000; // description d'une activité, texte d'une section
+const FIRST_SYNC_WINDOW = 14 * DAY; // on the 1st sync, what is less than 14 days old counts as "new"
+const TEXT_MAX = 5000; // description of an activity, text of a section
 const FEED_MAX = 500;
-const GONE_KEPT = 200 * DAY; // durée pendant laquelle on se souvient de ce qui a disparu (activité cachée, cours absent de la liste…)
-const REPUBLISHED = 2 * DAY; // activité cachée plus longtemps que ça : elle est annoncée de nouveau quand elle revient
-const PARALLEL = 6; // requêtes simultanées vers Moodle
-const MAX_FAILURES = 6; // pannes d'affilée avant d'abandonner la synchronisation (Moodle est en panne)
+const GONE_KEPT = 200 * DAY; // how long things that disappeared are remembered (hidden activity, course missing from the list…)
+const REPUBLISHED = 2 * DAY; // an activity hidden for longer than that is announced again when it comes back
+const PARALLEL = 6; // simultaneous requests to Moodle
+const MAX_FAILURES = 6; // failures in a row before giving up the sync (Moodle is down)
 const NEWS_PER_FORUM = 15;
-const EVENTS_PER_PAGE = 50; // maximum accepté par Moodle
+const EVENTS_PER_PAGE = 50; // maximum accepted by Moodle
 const EVENTS_MAX = 200;
 const NOTIFICATIONS_MAX = 40;
 const SNAPSHOT_VERSION = 2;
-const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']); // pas des activités (les textes « label » sont rangés à part, voir normalizeLabels)
+const IGNORED_MODULES = new Set(['label', 'qbank', 'subsection']); // not activities (the "label" texts are stored apart, see normalizeLabels)
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -37,7 +37,7 @@ async function mapLimit(items, limit, fn) {
       try {
         out[idx] = await fn(items[idx], idx);
       } catch (e) {
-        stopped = true; // inutile de continuer à interroger Moodle si l'ensemble a déjà échoué
+        stopped = true; // no point in asking Moodle for more if the whole thing has already failed
         throw e;
       }
     }
@@ -47,7 +47,7 @@ async function mapLimit(items, limit, fn) {
 }
 
 // ---------------------------------------------------------------------------
-// Textes : Moodle renvoie du HTML → texte lisible (sans DOM : ce code tourne aussi dans QuickJS)
+// Texts: Moodle returns HTML → readable text (without a DOM: this code also runs in QuickJS)
 // ---------------------------------------------------------------------------
 
 const ENTITIES = (() => {
@@ -67,7 +67,7 @@ const ENTITIES = (() => {
   return map;
 })();
 
-/** Décode les entités HTML en UN seul passage : « &amp;lt; » donne « &lt; », pas « < ». */
+/** Decodes HTML entities in ONE pass: "&amp;lt;" gives "&lt;", not "<". */
 function decodeEntities(text) {
   return String(text).replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]{1,9}));/gi, (all, hex, dec, name) => {
     if (name) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : all;
@@ -76,15 +76,15 @@ function decodeEntities(text) {
   });
 }
 
-const SOFT = '\u0001'; // changement de ligne
-const PARA = '\u0002'; // changement de paragraphe
+const SOFT = '\u0001'; // line break
+const PARA = '\u0002'; // paragraph break
 
-/** Texte tel quel ; '' pour tout ce qui n'en est pas un. */
+/** Text as it is; '' for anything that isn't text. */
 function plain(value) {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }
 
-/** HTML → texte lisible sur plusieurs lignes (paragraphes, listes, tableaux). Un texte sans balise garde ses retours à la ligne. */
+/** HTML → readable text on several lines (paragraphs, lists, tables). A text without tags keeps its line breaks. */
 function stripHtml(html) {
   let s = plain(html).replace(/\r\n?/g, '\n');
   if (/<\/?[a-z][^<>]*>|<!--/i.test(s)) {
@@ -92,8 +92,8 @@ function stripHtml(html) {
       .replace(/<!--[\s\S]*?-->/g, '')
       .replace(/<(style|script|head|title|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, '')
       .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi, (_all, inner) => `<p>${inner.replace(/\n/g, '<br>')}</p>`)
-      .replace(/\s+/g, ' ') // dans du HTML, les retours à la ligne du code source ne comptent pas
-      // Tableaux : une ligne par rangée, cellules séparées par « | »
+      .replace(/\s+/g, ' ') // in HTML, the line breaks of the source code don't count
+      // Tables: one line per row, cells separated by "|"
       .replace(/<(t[dh])\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_all, _tag, inner) => `<td>${inner.replace(/<\/?(?:p|div|br|ul|ol|li)\b[^>]*>/gi, ' ')}</td>`)
       .replace(/<\/td> ?<td>/gi, ' | ')
       .replace(/<br\b[^>]*> ?/gi, '\n')
@@ -105,8 +105,8 @@ function stripHtml(html) {
   return decodeEntities(s)
     .replace(/[\u00ad\u200b\ufeff]/g, '')
     .replace(/[ \t\u00a0]+/g, ' ')
-    .replace(/•[ \u0001\u0002]+(?=•)/g, '') // puce vide
-    .replace(/•[ \u0001\u0002]+/g, '• ') // puce suivie d'un paragraphe
+    .replace(/•[ \u0001\u0002]+(?=•)/g, '') // empty bullet
+    .replace(/•[ \u0001\u0002]+/g, '• ') // bullet followed by a paragraph
     .replace(/[ \t]*[\n\u0001\u0002][\s\u0001\u0002]*/g, (run) => {
       if (run.includes(PARA) || /\u0001[^\n]*\n/.test(run) || run.split('\n').length > 2) return '\n\n';
       return '\n';
@@ -114,18 +114,18 @@ function stripHtml(html) {
     .trim();
 }
 
-/** Texte sur une seule ligne : titres, noms, sujets. */
+/** Text on a single line: titles, names, subjects. */
 function oneLine(html) {
   return stripHtml(html).replace(/\s+/g, ' ');
 }
 
-/** Coupe un texte trop long (sans couper un emoji en deux) et le signale par « … ». */
+/** Cuts a text that is too long (without splitting an emoji) and marks it with "…". */
 function cut(text, max) {
   if (text.length <= max) return text;
   return text.slice(0, max).replace(/[\ud800-\udbff]$/, '').trimEnd() + '…';
 }
 
-/** Liens présents dans un texte HTML : [{ text, url }] (ils seraient perdus en passant au texte simple). */
+/** Links found in an HTML text: [{ text, url }] (they would be lost in the plain text). */
 function extractLinks(html, max = 30) {
   const out = [];
   const seen = new Set();
@@ -142,7 +142,7 @@ function extractLinks(html, max = 30) {
   return out;
 }
 
-/** Images déposées dans un texte (affiches, captures…) → pièces jointes que l'on peut ouvrir. */
+/** Pictures placed in a text (posters, screenshots…) → attachments that can be opened. */
 function extractImages(html, max = 10) {
   const out = [];
   String(html || '').replace(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (_all, a, b) => {
@@ -163,23 +163,23 @@ function cmidFromUrl(url) {
   return m ? Number(m[1]) : null;
 }
 
-/** Éléments valables d'une liste : un seul élément vide ou illisible ne doit pas faire échouer toute la synchronisation. */
+/** Valid items of a list: a single empty or unreadable item must not make the whole sync fail. */
 function rows(list) {
   return Array.isArray(list) ? list.filter((x) => x && typeof x === 'object') : [];
 }
 
-/** Nombre (date, taille…) ; 0 s'il est absent ou illisible. */
+/** Number (date, size…); 0 if it is missing or unreadable. */
 function num(value) {
   return Number.isFinite(Number(value)) ? Number(value) : 0;
 }
 
-/** Plus grande date d'une liste (une liste vide donne 0 ; marche aussi avec des milliers d'éléments). */
+/** Latest date of a list (an empty list gives 0; also works with thousands of items). */
 function latest(times) {
   return times.reduce((max, t) => (t > max ? t : max), 0);
 }
 
 // ---------------------------------------------------------------------------
-// Mise en forme
+// Shaping
 // ---------------------------------------------------------------------------
 
 function normalizeFile(f) {
@@ -196,7 +196,7 @@ function normalizeFile(f) {
   };
 }
 
-/** Ce qu'un texte simple perdrait : les liens et les images d'un texte de l'enseignant ({} s'il n'y en a pas). */
+/** What a plain text would lose: the links and pictures of a teacher's text ({} if there are none). */
 function extras(html) {
   const links = extractLinks(html, 10);
   const images = extractImages(html, 5);
@@ -206,11 +206,11 @@ function extras(html) {
 function normalizeModule(m) {
   const files = rows(m.contents)
     .filter((f) => f.type === 'file' || f.type === 'url')
-    // Les pages (mod_page) et les livres ont un "index.html" interne qui n'intéresse personne.
+    // Pages (mod_page) and books have an internal "index.html" nobody is interested in.
     .filter((f) => !((m.modname === 'page' || m.modname === 'book') && f.filename === 'index.html'))
     .map((f) => normalizeFile(f));
   const name = oneLine(m.name) || m.modname || '—';
-  // Lien : Moodle « nettoie » le nom (ponctuation retirée) → on affiche celui de l'activité (le chemin, lui, sert d'identifiant)
+  // Link: Moodle "cleans" the name (punctuation removed) → show the activity's (the path stays as the identifier)
   for (const f of files) if (f.type === 'url') f.name = name;
   const out = {
     id: m.id,
@@ -221,7 +221,7 @@ function normalizeModule(m) {
     visible: m.uservisible !== false,
     availability: m.availabilityinfo ? oneLine(m.availabilityinfo) : null,
     completion: m.completiondata ? m.completiondata.state : null,
-    // « Ouvert le : » → « Ouvert le » (l'interface ajoute sa propre ponctuation)
+    // "Opened:" → "Opened" (the interface adds its own punctuation)
     dates: rows(m.dates).filter((d) => num(d.timestamp)).map((d) => ({ label: oneLine(d.label).replace(/\s*:$/, ''), time: num(d.timestamp) })),
     files,
     lastModified: num(m.contentsinfo && m.contentsinfo.lastmodified) || latest(files.map((f) => f.time)),
@@ -231,7 +231,7 @@ function normalizeModule(m) {
 
 const homeworkOf = (course) => course.sections.flatMap((s) => s.modules).filter((m) => m.modname === 'assign' && m.visible);
 
-/** Devoir : ajoute l'énoncé joint et les consignes, que Moodle ne donne pas avec le contenu du cours (`a` : mod_assign_get_assignments). */
+/** Assignment: adds the attached files and the instructions, which Moodle doesn't give with the course contents (`a`: mod_assign_get_assignments). */
 function completeAssignment(m, a) {
   const files = rows(a.introattachments).map((f) => normalizeFile({ ...f, type: 'file' })).filter((f) => !m.files.some((x) => x.path === f.path));
   m.files = m.files.concat(files);
@@ -239,7 +239,7 @@ function completeAssignment(m, a) {
   if (!m.description && !m.links && !m.images) Object.assign(m, { description: cut(stripHtml(a.intro), TEXT_MAX) }, extras(a.intro));
 }
 
-/** Moodle 4.5+ : une « sous-section » est renvoyée à part, à la fin → on la remet juste après sa section mère. */
+/** Moodle 4.5+: a "subsection" is returned apart, at the end → put it back right after its parent section. */
 function orderSections(list) {
   const children = new Map(list.filter((s) => s.component === 'mod_subsection').map((s) => [s.id, s]));
   if (!children.size) return list;
@@ -252,7 +252,7 @@ function orderSections(list) {
     for (const m of rows(s.modules)) {
       if (m.modname !== 'subsection') continue;
       let id = null;
-      try { id = Number(JSON.parse(m.customdata).sectionid); } catch { /* format inconnu */ }
+      try { id = Number(JSON.parse(m.customdata).sectionid); } catch { /* unknown format */ }
       if (children.has(id)) push(children.get(id), s);
     }
   };
@@ -262,8 +262,8 @@ function orderSections(list) {
 }
 
 /**
- * Textes placés par l'enseignant entre les activités (« étiquettes » Moodle) : consignes, lien de visioconférence…
- * `after` : activité qui précède le texte (null : tout en haut de la section).
+ * Texts placed by the teacher between the activities (Moodle "labels"): instructions, video-call link…
+ * `after`: activity that comes before the text (null: at the very top of the section).
  */
 function normalizeLabels(modules) {
   const out = [];
@@ -288,7 +288,7 @@ function normalizeSections(contents) {
       modules: modules.filter((m) => !IGNORED_MODULES.has(m.modname)).map((m) => normalizeModule(m)),
       ...extras(s.summary),
     };
-    // Section verrouillée : Moodle ne donne que la raison (« Disponible à partir du 12 janvier »)
+    // Locked section: Moodle only gives the reason ("Available from 12 January")
     const availability = oneLine(s.availabilityinfo);
     if (availability) out.availability = availability;
     const labels = normalizeLabels(modules);
@@ -297,7 +297,7 @@ function normalizeSections(contents) {
   });
 }
 
-/** Fiche d'un cours (sans son contenu). */
+/** Description of a course (without its contents). */
 function courseInfo(c) {
   return {
     id: c.id,
@@ -318,9 +318,9 @@ function normalizeCourse(c, contents) {
 }
 
 /**
- * Noms lisibles. Beaucoup d'établissements mettent un code devant le nom (« 123456.7.8901 - Algèbre ») :
- *  - `title` : le nom sans ce code (le code reste ajouté si deux cours portent le même nom) ;
- *  - `tag`   : nom court pour les étiquettes et les notifications (« INF301 », sinon le nom sans code).
+ * Readable names. Many schools put a code before the name ("123456.7.8901 - Algebra"):
+ *  - `title`: the name without that code (the code is kept if two courses have the same name);
+ *  - `tag`  : short name for labels and notifications ("INF301", otherwise the name without the code).
  */
 function nameCourses(courses) {
   const parts = courses.map((c) => {
@@ -333,19 +333,19 @@ function nameCourses(courses) {
     const { code, title } = parts[i];
     const twin = seen.get(title) > 1;
     c.title = twin && code ? `${title} (${code})` : title;
-    // Un nom court fait seulement de chiffres (« 123456-7 ») ne dit pas de quel cours il s'agit
+    // A short name made only of digits ("123456-7") doesn't tell which course it is
     c.tag = c.shortname && c.shortname.length <= 16 && /[^\d\s.,:/_-]/.test(c.shortname) ? c.shortname : c.title;
   });
   return courses;
 }
 
 function normalizeGrades(items) {
-  // `gradeneedsupdate` : note en cours de recalcul, Moodle écrit « Erreur » à la place
+  // `gradeneedsupdate`: grade being recalculated, Moodle writes "Error" instead
   const known = rows(items).filter((g) => !num(g.gradeneedsupdate));
   const list = known
     .filter((g) => g.itemtype !== 'course' && g.itemtype !== 'category')
     .map((g) => {
-      // Moodle y met parfois une icône (« ✓ Réussi »). '' : l'enseignant a laissé un commentaire, sans note
+      // Moodle sometimes puts an icon there ("✓ Passed"). '': the teacher left feedback, without a grade
       const grade = g.graderaw !== null && g.graderaw !== undefined ? oneLine(g.gradeformatted) : '';
       const isNumber = /^-?\d+(?:[.,]\d+)?$/.test(grade);
       const percentage = oneLine(g.percentageformatted);
@@ -353,7 +353,7 @@ function normalizeGrades(items) {
         id: g.id,
         name: oneLine(g.itemname) || '—',
         grade,
-        // « / 100 » n'a pas de sens pour une lettre, une mention ou un pourcentage
+        // "/ 100" makes no sense for a letter, a mention or a percentage
         max: isNumber && Number(g.grademax) > 0 ? Number(g.grademax) : null,
         percentage: percentage && percentage !== '-' && percentage !== grade ? percentage : null,
         feedback: cut(stripHtml(g.feedback), 3000),
@@ -379,7 +379,7 @@ function normalizeAnnouncement(d, forum) {
     links: extractLinks(d.message),
     author: oneLine(d.userfullname),
     authorPicture: ClientLib.stripToken(d.userpictureurl) || null,
-    // Une annonce peut être programmée : elle compte à partir du moment où elle devient visible
+    // An announcement can be scheduled: it counts from the moment it becomes visible
     time: latest([num(d.created), num(d.timestart)]) || num(d.timemodified) || num(d.modified),
     ...(d.pinned ? { pinned: true } : {}),
     attachments,
@@ -407,7 +407,7 @@ function normalizeDeadline(e, now) {
 function normalizeNotification(n) {
   const subject = oneLine(n.subject);
   const small = stripHtml(n.smallmessage);
-  // Souvent le « petit message » répète le titre : le message complet est alors plus utile
+  // The "small message" often repeats the title: the full message is more useful then
   const text = small && oneLine(small) !== subject ? small : stripHtml(n.fullmessage);
   return {
     id: n.id,
@@ -416,18 +416,18 @@ function normalizeNotification(n) {
     url: n.contexturl ? decodeEntities(n.contexturl) : null,
     time: num(n.timecreated),
     component: n.component,
-    read: !!n.read, // déjà lue sur le site de Moodle
+    read: !!n.read, // already read on the Moodle site
   };
 }
 
 // ---------------------------------------------------------------------------
-// Récupération
+// Fetching
 // ---------------------------------------------------------------------------
 
 /**
- * Cours « en sommeil » : terminé depuis longtemps, sans rien de nouveau ni visite récente. Un étudiant en garde
- * vite des dizaines ; les revérifier tous à chaque fois prend du temps, de la batterie et du forfait.
- * On ne les revérifie donc que toutes les `maxAge` secondes.
+ * "Dormant" course: ended long ago, with nothing new and no recent visit. A student soon keeps
+ * dozens of them; checking them all each time takes time, battery and mobile data.
+ * They are therefore only checked every `maxAge` seconds.
  */
 function isDormant(c, snapshot, now, maxAge) {
   if (!snapshot || !maxAge) return false;
@@ -438,30 +438,30 @@ function isDormant(c, snapshot, now, maxAge) {
 }
 
 /**
- * Récupère toutes les données Moodle.
- * @param {object} client  MoodleClient (ou le faux client de la démo)
+ * Fetches all the Moodle data.
+ * @param {object} client  MoodleClient (or the fake client of the demo)
  * @param {object} [o]
- * @param {(étape:string, ratio:number, détail?:{done,total})=>void} [o.onProgress]  barre de progression
+ * @param {(step:string, ratio:number, detail?:{done,total})=>void} [o.onProgress]  progress bar
  * @param {number} [o.now]
- * @param {object|null} [o.prev]      données précédentes : réutilisées pour ce qui n'a pas pu être vérifié
- * @param {object|null} [o.snapshot]  instantané précédent (pour repérer les cours en sommeil)
- * @param {number} [o.dormantMaxAge]  0 : tous les cours sont vérifiés à chaque fois
- * @returns données ; `failed` liste ce qui n'a pas pu être vérifié (panne passagère). Pour chaque cours, parmi
- *          'C' (contenu), 'A' (annonces), 'G' (notes) et 'D' (énoncés des devoirs) : `missing` = parties totalement inconnues,
- *          `reused` = parties reprises de `prev`, à afficher mais surtout pas à comparer : la tâche de fond
- *          d'Android a pu en voir une version plus récente depuis
+ * @param {object|null} [o.prev]      previous data: used again for what could not be checked
+ * @param {object|null} [o.snapshot]  previous snapshot (to spot dormant courses)
+ * @param {number} [o.dormantMaxAge]  0: all courses are checked each time
+ * @returns data; `failed` lists what could not be checked (temporary failure). For each course, among
+ *          'C' (contents), 'A' (announcements), 'G' (grades) and 'D' (assignment files): `missing` = parts completely unknown,
+ *          `reused` = parts taken from `prev`, to be shown but never compared: the Android background
+ *          task may have seen a more recent version since then
  */
 async function fetchEverything(client, { onProgress = () => {}, now = Math.floor(Date.now() / 1000), prev = null, snapshot = null, dormantMaxAge = 0 } = {}) {
   const failed = [];
   let streak = 0;
 
-  /** Toutes les fonctions utilisées ici renvoient une liste ou un objet : le reste est une panne, pas un contenu vide. */
+  /** All the functions used here return a list or an object: anything else is a failure, not empty content. */
   const ask = async (fn, args) => {
     const value = await client.call(fn, args);
-    if (!value || typeof value !== 'object') throw new ClientLib.MoodleError(`[serverError] Réponse vide (${fn})`, 'parse', fn);
+    if (!value || typeof value !== 'object') throw new ClientLib.MoodleError(`[serverError] Empty answer (${fn})`, 'parse', fn);
     return value;
   };
-  /** Appel tolérant : une panne passagère est retentée une fois, puis signalée. Jamais d'exception sauf session expirée ou Moodle en panne. */
+  /** Tolerant call: a temporary failure is retried once, then reported. Never throws unless the session expired or Moodle is down. */
   const attempt = async (fn, args, part) => {
     for (let tries = 1; ; tries++) {
       try {
@@ -477,12 +477,12 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
           continue;
         }
         failed.push(part);
-        if (++streak >= MAX_FAILURES) throw e; // rien n'est enregistré : l'affichage garde les données précédentes
+        if (++streak >= MAX_FAILURES) throw e; // nothing is saved: the previous data stays on screen
         return { ok: false, transient: true };
       }
     }
   };
-  /** Appel sans lequel rien n'est possible : second essai si la panne est passagère, puis exception. */
+  /** Call without which nothing is possible: second try if the failure is temporary, then throws. */
   const required = async (fn, args) => {
     try {
       return await ask(fn, args);
@@ -495,10 +495,10 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   onProgress('profile', 0.02);
   const info = await required('core_webservice_get_site_info');
   const userid = info.userid;
-  if (!userid) throw new ClientLib.MoodleError('[serverError] Réponse incomplète (core_webservice_get_site_info)', 'parse', 'core_webservice_get_site_info');
+  if (!userid) throw new ClientLib.MoodleError('[serverError] Incomplete answer (core_webservice_get_site_info)', 'parse', 'core_webservice_get_site_info');
   const sameUser = prev && prev.site && prev.site.user && prev.site.user.id === userid;
   const known = new Map(sameUser ? prev.courses.map((c) => [c.id, c]) : []);
-  /** Partie non reçue : on garde ce qu'on affichait si la panne est passagère, sinon elle est inconnue. */
+  /** Part not received: keep what was shown if the failure is temporary, otherwise it is unknown. */
   const unchecked = (course, part, transient, reuse) => {
     const before = transient && known.get(course.id);
     if (before) reuse(before);
@@ -507,7 +507,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   };
 
   onProgress('courses', 0.05);
-  // Depuis Moodle 3.7, on peut éviter que le serveur compte les inscrits de chaque cours (plusieurs secondes parfois)
+  // Since Moodle 3.7, the server can be told not to count the participants of each course (several seconds sometimes)
   const light = num(info.version) >= 2019052000 ? { returnusercount: 0 } : {};
   const listCourses = (options) => required('core_enrol_get_users_courses', { userid, ...options });
   const rawCourses = rows(await listCourses(light).catch((e) => {
@@ -543,7 +543,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   });
   nameCourses(courses);
 
-  // Annonces (forums de type « news » ; un cours peut en avoir plusieurs)
+  // Announcements ("news" forums; a course can have several)
   onProgress('announcements', 0.8);
   const awake = courses.filter((c) => !c.dormant);
   const byId = new Map(awake.map((c) => [c.id, c]));
@@ -552,7 +552,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   if (!forums.ok) awake.forEach((c) => keepAnnouncements(c, forums.transient));
   else {
     const news = rows(forums.value).filter((f) => f.type === 'news' && f.numdiscussions !== 0 && byId.has(f.course));
-    let legacyApi = false; // Moodle < 3.7 : ancienne fonction
+    let legacyApi = false; // Moodle < 3.7: old function
     const results = await mapLimit(news, PARALLEL, async (f) => {
       if (!legacyApi) {
         const r = await attempt('mod_forum_get_forum_discussions', { forumid: f.id, sortorder: 3, page: 0, perpage: NEWS_PER_FORUM }, `forum:${f.id}`);
@@ -562,7 +562,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
       if (old.ok) legacyApi = true;
       return old;
     });
-    const broken = new Map(); // cours dont au moins un forum n'a pas répondu
+    const broken = new Map(); // courses with at least one forum that didn't answer
     news.forEach((f, i) => { if (!results[i].ok) broken.set(f.course, broken.get(f.course) || !!results[i].transient); });
     broken.forEach((transient, id) => keepAnnouncements(byId.get(id), transient));
     news.forEach((f, i) => {
@@ -572,18 +572,18 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     });
     for (const c of awake) if (!broken.has(c.id)) c.announcements.sort((a, b) => b.time - a.time);
   }
-  // Forums dont la liste est pleine : les annonces plus anciennes ne sont que sur Moodle
+  // Forums whose list is full: older announcements are only on Moodle
   for (const c of courses) {
     const counts = new Map();
     for (const a of c.announcements) counts.set(a.forumId, (counts.get(a.forumId) || 0) + 1);
     c.fullForums = [...counts].filter(([id, n]) => id && n >= NEWS_PER_FORUM).map(([id]) => id);
   }
 
-  // Devoirs : énoncés joints et consignes
+  // Assignments: attached files and instructions
   onProgress('announcements', 0.86);
   const withHomework = awake.filter((c) => isFresh(c, 'C') && homeworkOf(c).length);
   const homework = withHomework.length ? await attempt('mod_assign_get_assignments', { courseids: withHomework.map((c) => c.id) }, 'assignments') : { ok: true, value: {} };
-  const details = new Map(); // par numéro d'activité
+  const details = new Map(); // by activity id
   if (homework.ok) for (const c of rows(homework.value.courses)) for (const a of rows(c.assignments)) details.set(a.cmid, a);
   for (const c of withHomework) {
     if (homework.ok) for (const m of homeworkOf(c).filter((x) => details.has(x.id))) completeAssignment(m, details.get(m.id));
@@ -596,7 +596,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
     });
   }
 
-  // Échéances (devoirs, quiz…) : Moodle les donne par paquets, les plus proches d'abord
+  // Deadlines (assignments, quizzes…): Moodle gives them in batches, the closest first
   onProgress('deadlines', 0.88);
   const events = new Map();
   let page;
@@ -616,7 +616,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
   onProgress('notifications', 0.94);
   const popup = await attempt('message_popup_get_popup_notifications', { useridto: userid, limit: NOTIFICATIONS_MAX, offset: 0, newestfirst: 1 }, 'notifications');
   let notifications;
-  let notificationTimes; // toutes les notifications reçues, y compris celles qui ne sont pas affichées
+  let notificationTimes; // all the notifications received, including those that aren't shown
   if (popup.ok) {
     const all = rows(popup.value.notifications).map(normalizeNotification);
     notificationTimes = Object.fromEntries(all.map((n) => [n.id, n.time]));
@@ -627,7 +627,7 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
       for (const s of c.sections) for (const m of s.modules) courseOf.set(m.id, c.id);
     }
     notifications = all
-      // Les messages d'un forum « Annonces » sont déjà dans les annonces ; ceux des autres forums, non.
+      // Messages of an "Announcements" forum are already in the announcements; those of other forums aren't.
       .filter((n) => !(n.component === 'mod_forum' && announced.has((/[?&]d=(\d+)/.exec(n.url || '') || [])[1])))
       .map((n) => ({ ...n, courseId: courseOf.get(cmidFromUrl(n.url)) || null }));
   } else {
@@ -653,32 +653,32 @@ async function fetchEverything(client, { onProgress = () => {}, now = Math.floor
 }
 
 // ---------------------------------------------------------------------------
-// Comparaison avec la synchronisation précédente
+// Comparison with the previous sync
 // ---------------------------------------------------------------------------
 
-/** Partie d'un cours réellement reçue de Moodle cette fois-ci (voir `missing` et `reused` dans fetchEverything). */
+/** Part of a course really received from Moodle this time (see `missing` and `reused` in fetchEverything). */
 function isFresh(course, part) {
-  if (part === 'D' && !isFresh(course, 'C')) return false; // les devoirs font partie du contenu
+  if (part === 'D' && !isFresh(course, 'C')) return false; // assignments are part of the contents
   return !(course.missing || []).includes(part) && !(course.reused || []).includes(part);
 }
-/** Les fichiers d'une activité ont-ils été reçus ? Ceux des devoirs sont demandés à part. */
+/** Were the files of an activity received? Those of assignments are asked for separately. */
 const hasFreshFiles = (course, m) => m.modname !== 'assign' || isFresh(course, 'D');
 
 /**
- * Construit l'instantané (ce qui existe actuellement) utilisé pour la comparaison suivante.
- *   m:<activité> cours · f:<activité>:<chemin> date · d:<annonce> cours · g:<cours>:<note> valeur · n:<notification> date
- *   C: / A: / G: / D:<cours>  « contenu / annonces / notes / énoncés des devoirs déjà vus » (C: contient la date de vérification)
- *   l:<cours> date du dernier changement · o:<forum>, on : plus ancien élément visible quand la liste est pleine
- *   gone : ce qui a disparu, clé → [valeur, date]. Une activité cachée peut être republiée, un cours peut revenir dans la
- *          liste (inscriptions recalculées, raté de Moodle) : tout semblerait nouveau.
- * `prevSnap` : si une partie n'a pas pu être vérifiée, on garde ce qu'on savait d'elle.
+ * Builds the snapshot (what exists now) used for the next comparison.
+ *   m:<activity> course · f:<activity>:<path> date · d:<announcement> course · g:<course>:<grade> value · n:<notification> date
+ *   C: / A: / G: / D:<course>  "contents / announcements / grades / assignment files already seen" (C: holds the date of the check)
+ *   l:<course> date of the last change · o:<forum>, on: oldest visible item when the list is full
+ *   gone: what disappeared, key → [value, date]. A hidden activity can be published again, a course can come back to the
+ *         list (enrolments recalculated, Moodle hiccup): everything would look new.
+ * `prevSnap`: if a part could not be checked, what was known about it is kept.
  */
 function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000)) {
   const before = prevSnap || {};
-  const legacy = !!prevSnap && !prevSnap.v; // instantané d'une ancienne version : tout est connu, sauf les énoncés des devoirs
+  const legacy = !!prevSnap && !prevSnap.v; // snapshot of an old version: everything is known, except the assignment files
   const snap = { v: SNAPSHOT_VERSION };
-  const unchecked = { C: new Set(), A: new Set(), G: new Set(), D: new Set() }; // cours dont cette partie n'a pas été vérifiée
-  const filesUnchecked = new Set(); // activités dont les fichiers n'ont pas été vérifiés
+  const unchecked = { C: new Set(), A: new Set(), G: new Set(), D: new Set() }; // courses for which this part wasn't checked
+  const filesUnchecked = new Set(); // activities whose files weren't checked
 
   for (const c of data.courses) {
     const times = [];
@@ -694,7 +694,7 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
       for (const s of c.sections) {
         for (const m of s.modules) {
           times.push(m.lastModified || 0);
-          if (!m.visible) continue; // verrouillée : elle sera annoncée quand elle s'ouvrira
+          if (!m.visible) continue; // locked: it will be announced when it opens
           snap[`m:${m.id}`] = c.id;
           if (hasFreshFiles(c, m)) for (const f of m.files) snap[`f:${m.id}:${f.path}`] = f.time;
           else filesUnchecked.add(m.id);
@@ -708,7 +708,7 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
         times.push(a.time || 0);
         if (a.forumId) forums.set(a.forumId, [...(forums.get(a.forumId) || []), a]);
       }
-      // Une annonce épinglée reste en tête, si ancienne soit-elle : elle ne dit rien de ce que la liste laisse de côté
+      // A pinned announcement stays on top, however old: it says nothing about what the list leaves out
       forums.forEach((list, id) => {
         const times = list.filter((a) => !a.pinned).map((a) => a.time);
         snap[`o:${id}`] = list.length >= NEWS_PER_FORUM && times.length ? Math.min(...times) : 0;
@@ -734,11 +734,11 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
   } else if (before.on) snap.on = before.on;
   if (popup || legacy || before.N) snap.N = 1;
 
-  // Ce que l'ancien instantané contenait en plus : pas vérifié cette fois-ci, ou disparu
+  // What the old snapshot held in addition: not checked this time, or gone
   const notChecked = (key) => {
     const [kind, id] = key.split(':');
     if (kind === 'f' && filesUnchecked.has(Number(id))) return true;
-    if (kind === 'm' || kind === 'f') return unchecked.C.has(before[`m:${id}`]) || (before[`m:${id}`] === 1 && unchecked.C.size > 0); // 1 : ancienne version, cours inconnu
+    if (kind === 'm' || kind === 'f') return unchecked.C.has(before[`m:${id}`]) || (before[`m:${id}`] === 1 && unchecked.C.size > 0); // 1: old version, unknown course
     if (kind === 'g') return unchecked.G.has(Number(id));
     if (kind === 'd') return unchecked.A.has(before[key]);
     if (kind === 'o') return unchecked.A.size > 0;
@@ -755,29 +755,29 @@ function buildSnapshot(data, prevSnap = null, now = Math.floor(Date.now() / 1000
   return snap;
 }
 
-/** Même contenu → même identifiant, quel que soit l'endroit (page, tâche de fond) ou le moment de la détection. */
+/** Same content → same id, wherever (page, background task) and whenever it is detected. */
 const fingerprint = (files) => notificationId(files.map((f) => `${f.path}@${f.time}`).join('|')).toString(36);
 
 /**
- * Compare la nouvelle récupération avec l'instantané précédent et renvoie les nouveaux éléments du fil.
- * Un cours (ou une partie d'un cours) jamais vu est traité comme une 1re synchro : seul le contenu récent est « nouveau ».
- * @param {object} data      résultat de fetchEverything
- * @param {object|null} prevSnap  instantané précédent (null à la toute 1re synchro)
- * @param {number} prevSyncTime   date (s) de la synchro précédente
+ * Compares the new data with the previous snapshot and returns the new feed items.
+ * A course (or part of a course) never seen is treated like a 1st sync: only recent content is "new".
+ * @param {object} data      result of fetchEverything
+ * @param {object|null} prevSnap  previous snapshot (null on the very 1st sync)
+ * @param {number} prevSyncTime   date (s) of the previous sync
  */
 function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000)) {
   const gone = (prevSnap && prevSnap.gone) || {};
-  /** Dernière valeur connue d'un élément, même s'il avait disparu (undefined : jamais vu). */
+  /** Last known value of an item, even if it had disappeared (undefined: never seen). */
   const known = (key) => (!prevSnap ? undefined : key in prevSnap ? prevSnap[key] : (gone[key] || [])[0]);
-  const isFirst = (key) => !prevSnap || (!!prevSnap.v && known(key) === undefined); // instantané d'une ancienne version : tout est connu
+  const isFirst = (key) => !prevSnap || (!!prevSnap.v && known(key) === undefined); // snapshot of an old version: everything is known
   const recent = (t) => t && t >= now - FIRST_SYNC_WINDOW;
-  // Date affichée : la vraie date si elle est postérieure à la dernière synchro, sinon la date de détection.
+  // Displayed date: the real one if it is later than the last sync, otherwise the date of detection.
   const when = (t, first) => (first ? Math.min(t, now) : t && t > prevSyncTime ? Math.min(t, now) : now);
   const items = [];
 
   for (const c of data.courses) {
     const firstContents = isFirst(`C:${c.id}`);
-    const wasAway = `C:${c.id}` in gone; // tout le cours avait disparu : ses activités n'ont pas été cachées une à une
+    const wasAway = `C:${c.id}` in gone; // the whole course had disappeared: its activities weren't hidden one by one
     for (const s of isFresh(c, 'C') ? c.sections : []) {
       for (const m of s.modules) {
         if (!m.visible) continue;
@@ -797,12 +797,12 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
           if (firstContents) {
             if (recent(f.time)) newFiles.push(f);
           } else if (before === undefined) {
-            // Énoncé d'un devoir jamais regardé jusqu'ici (ancienne version de l'appli) : il n'est pas forcément nouveau
+            // Assignment files never looked at so far (old version of the app): not necessarily new
             if (m.modname !== 'assign' || known(`D:${c.id}`)) newFiles.push(f);
           } else if (f.time > before) updatedFiles.push(f);
         }
         if (newFiles.length) {
-          // 1re synchro : un module dont TOUS les fichiers sont récents est présenté comme « ajouté »
+          // 1st sync: a module whose files are ALL recent is shown as "added"
           const type = firstContents && newFiles.length === m.files.length ? 'new_module' : 'new_files';
           items.push({ ...base, key: `nf:${m.id}:${fingerprint(newFiles)}`, type, files: newFiles, time: when(latest(newFiles.map((f) => f.time)), firstContents) });
         }
@@ -814,7 +814,7 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
 
     const firstNews = isFirst(`A:${c.id}`);
     for (const a of isFresh(c, 'A') ? c.announcements : []) {
-      // Plus ancienne que tout ce qu'on voyait : elle remonte juste parce qu'une autre a été supprimée
+      // Older than everything that was visible: it only comes up because another one was deleted
       const resurfaced = a.time < (known(`o:${a.forumId}`) || 0);
       const isNew = firstNews ? recent(a.time) : known(`d:${a.id}`) === undefined && !resurfaced;
       if (isNew) items.push({ key: `d:${a.id}`, type: 'announcement', courseId: c.id, announcementId: a.id, title: a.subject, text: cut(a.message, 400), author: a.author, time: when(a.time, firstNews) });
@@ -824,18 +824,18 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
     for (const g of isFresh(c, 'G') ? c.grades : []) {
       const key = `g:${c.id}:${g.id}`;
       const before = known(key);
-      // oneLine : les anciens instantanés contenaient la note avec son HTML
-      // Commentaire sans note : les anciennes versions de l'appli ne le montraient pas, il n'est donc pas forcément nouveau
+      // oneLine: old snapshots held the grade with its HTML
+      // Feedback without a grade: old versions of the app didn't show it, so it isn't necessarily new
       const isNew = firstGrades || (before === undefined && !g.grade) ? recent(g.time)
         : before === undefined || (!!g.grade && oneLine(before) !== String(g.grade));
-      // La date : une note corrigée puis remise à sa première valeur est encore une nouveauté
+      // The date: a grade that is corrected, then set back to its first value, is still news
       if (isNew) items.push({ key: `${key}:${g.grade}@${g.time}`, type: 'grade', courseId: c.id, moduleId: g.moduleId, title: g.name, grade: g.grade, max: g.max, ...(g.grade ? {} : { text: cut(g.feedback, 400) }), time: when(g.time, firstGrades) });
     }
   }
 
   const firstNotifications = isFirst('N');
   for (const n of data.notificationsKnown === false ? [] : data.notifications) {
-    // Plus ancienne que ce qu'on voyait (ou ignorée par les anciennes versions de l'appli) : déjà passée
+    // Older than what was visible (or ignored by old versions of the app): already past
     const old = !firstNotifications && (prevSnap.on ? n.time < prevSnap.on : !prevSnap.v && n.time <= prevSyncTime);
     const isNew = firstNotifications ? recent(n.time) : !(`n:${n.id}` in prevSnap) && !old;
     if (isNew) items.push({ key: `n:${n.id}`, type: 'notification', courseId: n.courseId || undefined, title: n.subject, text: n.text, url: n.url, read: n.read, time: when(n.time, firstNotifications) });
@@ -844,7 +844,7 @@ function diff(data, prevSnap, prevSyncTime, now = Math.floor(Date.now() / 1000))
   return items.map((it) => ({ ...it, id: it.key, read: !!it.read, detectedAt: now }));
 }
 
-/** Fusionne les nouveaux éléments dans le fil existant (sans doublons, triés, limité en taille). */
+/** Merges the new items into the existing feed (no duplicates, sorted, limited in size). */
 function mergeFeed(feed, newItems) {
   const seen = new Set(feed.map((i) => i.id));
   const merged = [...newItems.filter((i) => !seen.has(i.id)), ...feed];
@@ -852,7 +852,7 @@ function mergeFeed(feed, newItems) {
   return merged.slice(0, FEED_MAX);
 }
 
-/** Élément du fil enregistré par une ancienne version : textes encore en HTML, jeton dans l'adresse des fichiers. */
+/** Feed item saved by an old version: texts still in HTML, token in the address of the files. */
 function upgradeFeedItem(i) {
   const out = { ...i };
   for (const k of ['title', 'sectionName', 'author', 'grade']) if (typeof out[k] === 'string') out[k] = oneLine(out[k]);
@@ -862,14 +862,14 @@ function upgradeFeedItem(i) {
 }
 
 /**
- * Tout ce qu'il faut enregistrer après une récupération. Fonction pure, commune à toutes les versions de l'appli.
- * @param {object} data    résultat de fetchEverything
- * @param {{data?,snapshot?,feed?,lastSync?}} before  ce qui est enregistré actuellement
+ * Everything to be saved after a fetch. Pure function, shared by all the versions of the app.
+ * @param {object} data    result of fetchEverything
+ * @param {{data?,snapshot?,feed?,lastSync?}} before  what is currently saved
  */
 function applySync(data, before, now = Math.floor(Date.now() / 1000)) {
   const old = before || {};
   const oldUser = old.data && old.data.site && old.data.site.user ? old.data.site.user.id : undefined;
-  const otherUser = oldUser !== undefined && oldUser !== data.site.user.id; // un autre compte s'est connecté sur le même site
+  const otherUser = oldUser !== undefined && oldUser !== data.site.user.id; // another account signed in on the same site
   const prevSnap = (!otherUser && old.snapshot) || null;
   let feed = (!otherUser && old.feed) || [];
   if (prevSnap && !prevSnap.v) feed = feed.map(upgradeFeedItem);

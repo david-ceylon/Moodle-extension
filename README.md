@@ -90,9 +90,9 @@ Le code de cette tâche est dans `src/runner/background.js`. Il réutilise la m�
 
 Sur **ordinateur**, les mêmes notifications et rappels s'affichent tant que l'application est ouverte, même réduite. Sur la **web-app** (iPhone), seulement quand elle est ouverte.
 
-Chaque modification du code reconstruit l'APK automatiquement (workflow **Appli Android**). Pour mettre à jour, retéléchargez-le et installez-le par-dessus : vos données sont conservées.
+Chaque modification du code reconstruit l'APK automatiquement (workflow **Android app**). Pour mettre à jour, retéléchargez-le et installez-le par-dessus : vos données sont conservées.
 
-> **Signing:** the published APK is signed only with a private key stored in the GitHub secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`; the **Appli Android** workflow fails if they are missing. No key is kept in this repository. For a local build, use `gradlew assembleDebug`. Changing the key means uninstalling and reinstalling the app once.
+> **Signing:** the published APK is signed only with a private key stored in the GitHub secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`; the **Android app** workflow fails if they are missing. No key is kept in this repository. For a local build, use `gradlew assembleDebug`. Changing the key means uninstalling and reinstalling the app once.
 
 ## 📱 Sur iPhone (ou sans installer d'APK) : la web-app
 
@@ -119,13 +119,13 @@ Vous n'avez pas besoin de `npm` pour utiliser l'application : **GitHub la constr
 
 ### Extension Chrome
 
-Le workflow **Extension Chrome** reconstruit l'extension à chaque modification et la publie au lien fixe ci-dessus.
+Le workflow **Chrome extension** reconstruit l'extension à chaque modification et la publie au lien fixe ci-dessus.
 
 ### Application de bureau (Mac, Linux)
 
 Il n'y a pas de version Windows : sur Windows, utilisez l'extension Chrome.
 
-1. Sur GitHub, onglet **Actions** → **Application ordinateur** → **Run workflow**.
+1. Sur GitHub, onglet **Actions** → **Desktop application** → **Run workflow**.
 2. Après environ 10 minutes, les installateurs sont dans **Releases** (colonne de droite de la page du dépôt) : `.dmg` pour Mac, `.AppImage` pour Linux.
 3. L'application n'est pas signée (une signature coûte environ 100 €/an), donc au premier lancement :
    - **Mac** : clic droit sur l'app → *Ouvrir* → *Ouvrir*.

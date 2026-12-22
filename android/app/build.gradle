@@ -7,7 +7,7 @@ android {
         applicationId "fr.moodleplus.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // Numéro de version fourni par GitHub Actions (numéro du build) pour que chaque APK mette à jour le précédent
+        // Version number given by GitHub Actions (build number), so that each APK updates the previous one
         versionCode((System.getenv("VERSION_CODE") ?: "1").toInteger())
         versionName "1.2." + (System.getenv("VERSION_CODE") ?: "0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -45,7 +45,7 @@ android {
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
-        // Moteur JavaScript de la tâche d'arrière-plan (@capacitor/background-runner)
+        // JavaScript engine of the background task (@capacitor/background-runner)
         dirs '../../node_modules/@capacitor/background-runner/android/src/main/libs', 'libs'
 		dirs '../../node_modules/@capacitor/background-runner/android/src/main/libs', 'libs'
     }

@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Test de l'interface avec un grand campus inventé (66 cours, noms en hébreu, un cours de 999 fichiers) :
- * textes hébreux bien alignés, rien qui dépasse de l'écran du téléphone, « lu » seulement quand on lit, retour en arrière,
- * recherche, liens des annonces, panne de Moodle, session expirée…
- *   WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js [début du nom d'un test]
+ * Test of the interface with a large invented campus (66 courses, names in Hebrew, a course with 999 files):
+ * Hebrew texts well aligned, nothing sticking out of the phone screen, "read" only when it is read, going back,
+ * search, links of announcements, Moodle down, expired session…
+ *   WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js [start of the name of a test]
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -22,7 +22,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 const tests = [];
 const test = (name, options, fn) => tests.push({ name, options, fn });
 
-/** Éléments qui sortent de l'écran en largeur (sauf dans une zone qui défile). */
+/** Items that stick out of the screen in width (except in an area that scrolls). */
 const outside = (page) => page.evaluate(() => {
   const scrolls = (el) => el && (['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && !el.matches('.content') ? true : scrolls(el.parentElement));
   return [...document.querySelectorAll('.topbar *, .content *, .modal *, .palette *')]
@@ -31,7 +31,7 @@ const outside = (page) => page.evaluate(() => {
 });
 
 // ---------------------------------------------------------------------------
-test('première synchronisation : la progression est affichée', { slow: 60, ready: false }, async ({ page }) => {
+test('first sync: the progress is shown', { slow: 60, ready: false }, async ({ page }) => {
   await page.waitForSelector('.first-sync');
   await page.waitForFunction(() => /\d+ \/ 66/.test(document.querySelector('.first-sync')?.textContent || ''));
   assert.match(await page.textContent('.first-sync'), /^\s*Cours \d+ \/ 66/);
@@ -39,65 +39,65 @@ test('première synchronisation : la progression est affichée', { slow: 60, rea
 });
 
 for (const lang of ['fr', 'he']) {
-  test(`${lang} : noms de cours sans code, textes alignés du même côté`, { lang }, async ({ page }) => {
+  test(`${lang}: course names without code, texts aligned on the same side`, { lang }, async ({ page }) => {
     const names = await page.locator('.course-nav .nav-item').allTextContents();
     assert.equal(names.length, 66);
-    assert.ok(!names.some((n) => /^\s*\d{6}\./.test(n)), 'le code ne doit plus précéder le nom du cours');
-    // Bord du texte (et non de la boîte) par rapport au bord de la colonne
+    assert.ok(!names.some((n) => /^\s*\d{6}\./.test(n)), 'the code must no longer come before the course name');
+    // Edge of the text (not of the box) compared with the edge of the column
     const gaps = await page.evaluate((rtl) => [...document.querySelectorAll('.feed-title, .feed-text')].map((el) => {
       const range = document.createRange();
       range.selectNodeContents(el);
       const pieces = [...range.getClientRects()];
-      const line = pieces.filter((r) => Math.abs(r.top - pieces[0].top) < 5); // 1re ligne : un morceau par langue
+      const line = pieces.filter((r) => Math.abs(r.top - pieces[0].top) < 5); // 1st line: one piece per language
       const box = el.getBoundingClientRect();
       return Math.abs(rtl ? box.right - Math.max(...line.map((r) => r.right)) : Math.min(...line.map((r) => r.left)) - box.left);
     }), lang === 'he');
     assert.ok(gaps.length > 20);
-    assert.ok(Math.max(...gaps) < 3, `texte décalé de ${Math.max(...gaps)} px`);
+    assert.ok(Math.max(...gaps) < 3, `text shifted by ${Math.max(...gaps)} px`);
   });
 
-  test(`${lang} : rien ne dépasse de l'écran du téléphone`, { lang, context: PHONE }, async ({ page }) => {
+  test(`${lang}: nothing sticks out of the phone screen`, { lang, context: PHONE }, async ({ page }) => {
     const tab = (i) => page.locator('.bottom-nav button').nth(i).click();
     for (const i of [0, 1, 2, 3, 4]) {
       await tab(i);
       await page.waitForTimeout(80);
-      assert.deepEqual(await outside(page), [], `écran n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `screen no. ${i + 1}`);
     }
     await tab(2);
     await page.locator('.course-card').nth(1).click();
     for (const i of [0, 1, 2, 3]) {
       await page.locator('.tab').nth(i).click();
       await page.waitForTimeout(80);
-      assert.deepEqual(await outside(page), [], `cours, onglet n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `course, tab no. ${i + 1}`);
     }
     await page.locator('.tab').nth(2).click();
-    await page.locator('.feed-item').nth(3).click(); // la plus longue annonce
-    assert.deepEqual(await outside(page), [], 'annonce');
+    await page.locator('.feed-item').nth(3).click(); // the longest announcement
+    assert.deepEqual(await outside(page), [], 'announcement');
     await page.locator('.modal button[title]').nth(1).click();
     await page.locator('.topbar .mobile-only').click();
     await page.waitForSelector('.modal .setting');
-    assert.deepEqual(await outside(page), [], 'réglages');
+    assert.deepEqual(await outside(page), [], 'settings');
   });
 }
 
-test('petit téléphone, tablette, petite fenêtre : rien ne dépasse, les noms de fichiers se lisent', {}, async ({ page }) => {
+test('small phone, tablet, small window: nothing sticks out, file names can be read', {}, async ({ page }) => {
   for (const width of [320, 600, 768, 900, 1024, 1200]) {
     await page.setViewportSize({ width, height: 860 });
     const nav = (i) => page.locator(width < 900 ? '.bottom-nav button' : '.sidebar .nav .nav-item').nth(i).click();
     for (const i of [0, 1, 2, 3, 4]) {
       await nav(i);
       await page.waitForTimeout(60);
-      assert.deepEqual(await outside(page), [], `${width} px, écran n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `${width} px, screen no. ${i + 1}`);
     }
     await nav(2);
     await page.locator('.course-card:has-text("999 fichiers")').click();
     for (const i of [0, 2, 3, 1]) {
       await page.locator('.tab').nth(i).click();
       await page.waitForTimeout(60);
-      assert.deepEqual(await outside(page), [], `${width} px, cours, onglet n° ${i + 1}`);
+      assert.deepEqual(await outside(page), [], `${width} px, course, tab no. ${i + 1}`);
     }
-    for (const list of ['cours', 'tous']) {
-      if (list === 'tous') await nav(3);
+    for (const list of ['course', 'all']) {
+      if (list === 'all') await nav(3);
       await page.waitForSelector('.files-table .fname');
       const bad = await page.evaluate(() => [...document.querySelectorAll('.files-table tbody tr')].filter((tr) => {
         const cell = tr.cells[0].getBoundingClientRect();
@@ -108,12 +108,12 @@ test('petit téléphone, tablette, petite fenêtre : rien ne dépasse, les noms 
         const cut = name.scrollHeight > name.clientHeight + 1 || name.offsetWidth + 1 < Math.min(120, text.getBoundingClientRect().width);
         return cut || (badge && badge.getBoundingClientRect().right > cell.right);
       }).map((tr) => tr.textContent.slice(0, 60)));
-      assert.deepEqual(bad, [], `${width} px, liste « ${list} »`);
+      assert.deepEqual(bad, [], `${width} px, list "${list}"`);
     }
   }
 });
 
-test('téléphone : fichiers triés par nom, puis de nouveau par date', { context: PHONE }, async ({ page }) => {
+test('phone: files sorted by name, then by date again', { context: PHONE }, async ({ page }) => {
   await page.locator('.bottom-nav button').nth(3).click();
   await page.fill('.toolbar input', 'הימיים');
   const names = () => page.locator('.files-table .fname').allTextContents();
@@ -124,20 +124,20 @@ test('téléphone : fichiers triés par nom, puis de nouveau par date', { contex
   assert.deepEqual(await names(), byDate);
 });
 
-test('survol : lu seulement si la souris reste sur la nouveauté', {}, async ({ page }) => {
+test('hover: read only if the mouse stays on the item', {}, async ({ page }) => {
   const item = page.locator('.feed-item').nth(1);
   await item.scrollIntoViewIfNeeded();
   await item.hover();
   await page.waitForTimeout(500);
   await page.mouse.move(5, 5);
   await page.waitForTimeout(2600);
-  assert.match(await item.getAttribute('class'), /unread/, 'la souris n’a fait que passer');
+  assert.match(await item.getAttribute('class'), /unread/, 'the mouse only passed over');
   await item.hover();
   await page.waitForTimeout(2800);
   assert.doesNotMatch(await item.getAttribute('class'), /unread/);
 });
 
-test('« Non lues seulement » : ce qu’on lit reste en place', {}, async ({ page }) => {
+test('"Unread only": what is being read stays in place', {}, async ({ page }) => {
   await page.locator('.toolbar .switch').click();
   const titles = await page.locator('.feed-title').allTextContents();
   await page.locator('.feed-item').nth(2).locator('button:has-text("Marquer comme lu")').click();
@@ -150,7 +150,7 @@ test('« Non lues seulement » : ce qu’on lit reste en place', {}, async ({ pa
   await page.waitForSelector('.empty');
 });
 
-test('retour : écran, filtre et position retrouvés', {}, async ({ page }) => {
+test('back: screen, filter and position restored', {}, async ({ page }) => {
   await page.click('.chip:has-text("Activités")');
   await page.click('.chip:has-text("Fichiers")');
   const count = await page.locator('.feed-item').count();
@@ -160,15 +160,15 @@ test('retour : écran, filtre et position retrouvés', {}, async ({ page }) => {
   const before = await page.locator('.content').evaluate((el) => el.scrollTop);
   await title.click();
   await page.waitForSelector('.course-hero');
-  await page.waitForTimeout(900); // défilement vers le dossier concerné
+  await page.waitForTimeout(900); // scrolling to the folder concerned
   const box = await page.locator('.module.is-new').first().boundingBox();
-  assert.ok(box.y > 0 && box.y < 860, 'le dossier concerné est visible');
+  assert.ok(box.y > 0 && box.y < 860, 'the folder concerned is visible');
   await page.goBack();
   await page.waitForSelector('.feed-item');
   assert.equal(await page.locator('.content').evaluate((el) => el.scrollTop), before);
   assert.equal(await page.locator('.feed-item').count(), count);
   assert.match(await page.locator('.chip.active').textContent(), /Fichiers/);
-  // Le bouton « retour » de l'appli fait la même chose ; ouvrir l'écran par le menu repart de zéro
+  // The app's "back" button does the same; opening the screen from the menu starts afresh
   await page.goForward();
   await page.click('.topbar button[title="Retour"]');
   await page.waitForSelector('.feed-item');
@@ -178,14 +178,14 @@ test('retour : écran, filtre et position retrouvés', {}, async ({ page }) => {
   assert.equal(await page.locator('.content').evaluate((el) => el.scrollTop), 0);
 });
 
-test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ page, opened, origin }) => {
+test('announcement: clickable links, closing, text selection', {}, async ({ page, opened, origin }) => {
   await page.locator('.feed-item:has(.feed-title:has-text("Changement de salle"))').first().locator('.feed-title').click();
   await page.click('.modal a:has-text("Plan du bâtiment")');
   await page.click('.modal button:has-text("Ouvrir dans Moodle")');
   const urls = await opened();
   assert.equal(urls[0], 'https://exemple.test/plan');
   assert.ok(urls[1].startsWith(`${origin}/mod/forum/discuss.php?d=`), urls[1]);
-  // Sélection de texte qui se termine en dehors de la fenêtre : elle reste ouverte
+  // Text selection that ends outside the window: it stays open
   const text = await page.locator('.announcement-body p').first().boundingBox();
   await page.mouse.move(text.x + text.width - 5, text.y + 5);
   await page.mouse.down();
@@ -194,7 +194,7 @@ test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ 
   assert.equal(await page.locator('.modal').count(), 1);
   await page.mouse.click(40, 500);
   assert.equal(await page.locator('.modal').count(), 0);
-  // « Retour » ferme d'abord la fenêtre, puis change d'écran
+  // "Back" first closes the window, then changes screen
   await page.click('.nav-item:has-text("Échéances")');
   await page.click('.user-card button');
   await page.goBack();
@@ -204,7 +204,7 @@ test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ 
   await page.waitForSelector('.feed-item');
 });
 
-test('cours : les onglets disent où sont les nouveautés, et les notes regardées comptent comme lues', {}, async ({ page }) => {
+test('course: the tabs tell where the news is, and grades that were looked at count as read', {}, async ({ page }) => {
   const course = page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first();
   const dots = () => page.locator('.tab').evaluateAll((tabs) => tabs.map((el) => !!el.querySelector('.dot.new')));
   const badge = async () => Number(await course.locator('.badge').textContent());
@@ -213,12 +213,12 @@ test('cours : les onglets disent où sont les nouveautés, et les notes regardé
   const before = await badge();
   await page.click('.tab:has-text("Notes")');
   await page.waitForFunction(() => !document.querySelector('.tab.active .dot'));
-  assert.equal(await page.locator('.grade-row .pill.new').count(), 2, 'encore signalées le temps de la visite');
+  assert.equal(await page.locator('.grade-row .pill.new').count(), 2, 'still marked for the time of the visit');
   assert.equal(await badge(), before - 2);
   await page.click('.tab:has-text("Annonces")');
   assert.equal(await page.locator('.grade-row').count(), 0);
   assert.equal(await page.locator('.feed-item').count(), 4);
-  assert.equal(await page.locator('.feed-item .pill.new').count(), 3, 'la plus ancienne n’est pas une nouveauté');
+  assert.equal(await page.locator('.feed-item .pill.new').count(), 3, 'the oldest one isn’t news');
   await page.locator('.feed-item:has(.pill.new)').first().click();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.feed-item .pill.new').count(), 2);
@@ -228,11 +228,11 @@ test('cours : les onglets disent où sont les nouveautés, et les notes regardé
   assert.equal(await page.locator('.grade-row .pill.new').count(), 0);
   await page.reload();
   await page.waitForSelector('.course-hero');
-  assert.equal(await badge(), before - 3, 'enregistré');
+  assert.equal(await badge(), before - 3, 'saved');
 });
 
-test('annonces plus anciennes et activité notée : un bouton les ouvre dans Moodle', {}, async ({ page, campus, opened, origin }) => {
-  const news = campus.discussions[900]; // Moodle n'en donne que 15 à la fois
+test('older announcements and graded activity: a button opens them in Moodle', {}, async ({ page, campus, opened, origin }) => {
+  const news = campus.discussions[900]; // Moodle only gives 15 at a time
   while (news.length < 15) news.push({ ...news[0], discussion: 90000 + news.length, subject: `Annonce ${news.length}` });
   await page.click('button[title="Synchroniser maintenant"]');
   await page.waitForSelector('.toast');
@@ -248,7 +248,7 @@ test('annonces plus anciennes et activité notée : un bouton les ouvre dans Moo
   assert.equal(await page.locator('button:has-text("Annonces plus anciennes")').count(), 0);
 });
 
-test('annonces sans texte ou sous forme de tableau', {}, async ({ page }) => {
+test('announcements without text or in the form of a table', {}, async ({ page }) => {
   await page.locator('.course-nav .nav-item').first().click();
   await page.click('.tab:has-text("Annonces")');
   await page.click('.feed-item:has-text("Enregistrement du cours")');
@@ -258,10 +258,10 @@ test('annonces sans texte ou sous forme de tableau', {}, async ({ page }) => {
   assert.match(await page.textContent('.announcement-body'), /תאריך \| שעה \| חדר/);
 });
 
-test('cours : textes et liens que l’enseignant place entre les activités', {}, async ({ page, opened }) => {
+test('course: texts and links placed by the teacher between the activities', {}, async ({ page, opened }) => {
   await page.locator('.course-nav .nav-item').first().click();
   const general = page.locator('.section-card').first();
-  assert.equal(await general.locator('.module').count(), 3, 'deux activités et un texte (le texte vide est ignoré)');
+  assert.equal(await general.locator('.module').count(), 3, 'two activities and a text (the empty text is ignored)');
   assert.match(await general.locator('.module').nth(2).textContent(), /השיעורים מוקלטים\. הקלטות/);
   await general.locator('.module-text a:has-text("הקלטות")').click();
   await general.locator('.section-summary a').click();
@@ -269,11 +269,11 @@ test('cours : textes et liens que l’enseignant place entre les activités', {}
   assert.deepEqual(await opened(), ['https://exemple.test/enregistrements', 'https://exemple.test/syllabus', 'https://zoom.exemple.test/j/123456']);
   await general.locator('.module-text .file').click();
   assert.match((await opened())[3], /\/webservice\/pluginfile\.php\/9001\/mod_label\/intro\/horaires\.png\?token=/);
-  assert.equal(await page.locator('.module:has-text("הנחיות כלליות") .file:has-text("plan.png")').count(), 1, 'image d’une description');
-  assert.match(await page.locator('.section-card').last().textContent(), /Les marées.*Disponible à partir du 3 mars/, 'section verrouillée');
+  assert.equal(await page.locator('.module:has-text("הנחיות כלליות") .file:has-text("plan.png")').count(), 1, 'picture of a description');
+  assert.match(await page.locator('.section-card').last().textContent(), /Les marées.*Disponible à partir du 3 mars/, 'locked section');
 });
 
-test('devoirs : l’énoncé joint s’ouvre depuis le cours, et un ajout est signalé', {}, async ({ page, campus }) => {
+test('assignments: the attached file opens from the course, and an addition is reported', {}, async ({ page, campus }) => {
   const sync = async () => {
     await page.click('button[title="Synchroniser maintenant"]');
     await page.waitForSelector('.toast');
@@ -288,7 +288,7 @@ test('devoirs : l’énoncé joint s’ouvre depuis le cours, et un ajout est si
   const row = page.locator(`#mod-${homework.id}`);
   await row.waitFor();
   assert.match(await row.innerText(), /להגיש קובץ PDF אחד\. קריטריונים/);
-  // « נפתח : 12 déc. 22:32 » : le libellé en hébreu ne met pas la date dans le désordre
+  // "נפתח : 12 déc. 22:32": the Hebrew label doesn't put the date out of order
   assert.deepEqual(await row.evaluate((el) => {
     const walker = document.createTreeWalker(el.querySelector('.module-head .faint'), NodeFilter.SHOW_TEXT);
     const found = [];
@@ -308,7 +308,7 @@ test('devoirs : l’énoncé joint s’ouvre depuis le cours, et un ajout est si
   assert.deepEqual(await row.locator('.file').evaluateAll((list) => list.map((f) => [f.querySelector('.fname').textContent, !!f.querySelector('.pill.new')])), [['annexe.pdf', true], ['נוסח המטלה — énoncé.pdf', false]]);
 });
 
-test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {}, async ({ page }) => {
+test('files: only new ones are marked, long list, natural sorting', {}, async ({ page }) => {
   await page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first().click();
   assert.match(await page.textContent('.course-hero'), /999 fichiers/);
   const folder = page.locator('.module:has-text("חומרי קריאה")');
@@ -326,10 +326,10 @@ test('fichiers : seuls les nouveaux sont marqués, longue liste, tri naturel', {
   await page.waitForFunction(() => document.querySelectorAll('.files-table tbody tr').length > 100);
 });
 
-test('très long cours : position retrouvée au retour', { context: PHONE }, async ({ page }) => {
+test('very long course: position restored when coming back', { context: PHONE }, async ({ page }) => {
   await page.locator('.bottom-nav button').nth(2).click();
   await page.locator('.course-card:has-text("999 fichiers")').click();
-  await page.locator('.module:has(.module-name:text-is("תיקייה 20")) .files-more').click(); // liste dépliée : elle le reste au retour
+  await page.locator('.module:has(.module-name:text-is("תיקייה 20")) .files-more').click(); // expanded list: it stays so when coming back
   const folder = page.locator('.module:has(.module-name:text-is("תיקייה 60"))');
   await folder.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(150);
@@ -341,10 +341,10 @@ test('très long cours : position retrouvée au retour', { context: PHONE }, asy
   await page.goBack();
   await page.waitForSelector('.section-card');
   await page.waitForTimeout(150);
-  assert.ok(Math.abs(await y() - before) < 5, `décalage de ${await y() - before} px`);
+  assert.ok(Math.abs(await y() - before) < 5, `shifted by ${await y() - before} px`);
 });
 
-test('recherche : clavier hébreu, flèches, accents', {}, async ({ page, opened }) => {
+test('search: Hebrew keyboard, arrows, accents', {}, async ({ page, opened }) => {
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ל', code: 'KeyK', ctrlKey: true, bubbles: true })));
   await page.waitForSelector('.palette input:focus');
   await page.keyboard.type('phonetique COMPAREE');
@@ -362,7 +362,7 @@ test('recherche : clavier hébreu, flèches, accents', {}, async ({ page, opened
   assert.equal(await page.locator('.palette').count(), 0);
 });
 
-test('recherche : sections et textes de l’enseignant', {}, async ({ page }) => {
+test('search: sections and texts of the teacher', {}, async ({ page }) => {
   const visible = (sel) => page.waitForFunction((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && r.top >= 0 && r.top < innerHeight - 40; }, sel);
   await page.keyboard.press('Control+k');
   await page.keyboard.type('מוקלטים glaciologie');
@@ -377,11 +377,11 @@ test('recherche : sections et textes de l’enseignant', {}, async ({ page }) =>
   assert.equal(await page.locator('.toast').count(), 0);
 });
 
-test('hors connexion : l’appli s’ouvre, et les autres sites de la même adresse ne sont pas touchés', {}, async ({ page, context }) => {
+test('offline: the app opens, and the other sites of the same address aren’t touched', {}, async ({ page, context }) => {
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.ready).unregister();
-    await caches.open('autre-appli');
-    await caches.open('moodleplus-ancienne');
+    await caches.open('another-app');
+    await caches.open('moodleplus-old');
   });
   await page.reload();
   const keys = await page.evaluate(async () => {
@@ -389,8 +389,8 @@ test('hors connexion : l’appli s’ouvre, et les autres sites de la même adre
     if (active.state !== 'activated') await new Promise((r) => { active.onstatechange = () => { if (active.state === 'activated') r(); }; });
     return caches.keys();
   });
-  assert.ok(keys.includes('autre-appli'), 'cache d’un autre site effacé');
-  assert.deepEqual(keys.filter((k) => k === 'moodleplus-ancienne'), []);
+  assert.ok(keys.includes('another-app'), 'cache of another site erased');
+  assert.deepEqual(keys.filter((k) => k === 'moodleplus-old'), []);
   await context.setOffline(true);
   await page.reload();
   assert.ok(await page.waitForSelector('.feed-item'));
@@ -398,7 +398,7 @@ test('hors connexion : l’appli s’ouvre, et les autres sites de la même adre
   await page.waitForSelector('.course-hero');
 });
 
-test('mise à jour de l’appli pendant que le réseau est lent : jamais un mélange d’anciens et de nouveaux fichiers', {}, async ({ context, link }) => {
+test('update of the app while the network is slow: never a mix of old and new files', {}, async ({ context, link }) => {
   const site = { dir: WEB };
   const server = await serveWeb(site);
   const page = await context.newPage();
@@ -409,20 +409,20 @@ test('mise à jour de l’appli pendant que le réseau est lent : jamais un mél
     await page.goto(`http://localhost:${server.address().port}/${link.slice(link.indexOf('#'))}`);
     await page.waitForSelector('.feed-item');
     await page.waitForFunction(() => navigator.serviceWorker.controller);
-    // Nouvelle version : app.js utilise une fonction ajoutée dans format.js, et ce fichier met longtemps à arriver
+    // New version: app.js uses a function added in format.js, and that file takes a long time to arrive
     site.dir = nextVersion();
     site.slow = 'format.js';
     await page.reload();
     await page.waitForSelector('.feed-item').catch(() => {});
     assert.deepEqual(errors, []);
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.test), 'nouvelle version');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.test), 'new version');
   } finally {
     server.close();
     if (site.dir !== WEB) fs.rmSync(site.dir, { recursive: true, force: true });
   }
 });
 
-test('panne de Moodle : signalée, données gardées, « Réessayer »', {}, async ({ page, server }) => {
+test('Moodle down: reported, data kept, "Retry"', {}, async ({ page, server }) => {
   server.down = true;
   await page.click('button[title="Synchroniser maintenant"]');
   await page.waitForSelector('.notice:has-text("Synchronisation impossible")', { timeout: 20000 });
@@ -433,30 +433,30 @@ test('panne de Moodle : signalée, données gardées, « Réessayer »', {}, asy
   await page.waitForSelector('.notice', { state: 'detached' });
 });
 
-test('session expirée : hors ligne, puis reconnexion sans rien perdre', {}, async ({ page, server, link }) => {
+test('expired session: offline, then signing in again without losing anything', {}, async ({ page, server, link }) => {
   await page.locator('.feed-item').first().locator('button:has-text("Marquer comme lu")').click();
   await page.waitForFunction(() => document.querySelectorAll('.feed-item:not(.unread)').length === 1);
   server.expired = true;
   await page.click('button[title="Synchroniser maintenant"]');
   await page.waitForSelector('.login-card:has-text("Jumelage expiré")');
-  assert.equal(await page.locator('.toast.error').count(), 0, 'pas de second message par-dessus');
+  assert.equal(await page.locator('.toast.error').count(), 0, 'no second message on top');
   await page.click('text=Continuer hors ligne');
   await page.waitForSelector('.feed-item');
   await page.click('.notice:has-text("expiré") button');
   server.expired = false;
-  await page.fill('.login-card input', link); // lien collé : la connexion part toute seule
+  await page.fill('.login-card input', link); // pasted link: the sign-in starts by itself
   await page.waitForSelector('.feed-item');
   await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
-  assert.equal(await page.locator('.feed-item:not(.unread)').count(), 1, 'les éléments lus sont gardés');
+  assert.equal(await page.locator('.feed-item:not(.unread)').count(), 1, 'the items already read are kept');
   assert.equal(await page.locator('.notice').count(), 0);
 });
 
-test('lien de connexion périmé ou d’une autre personne : le compte n’est pas remplacé sans demander', {}, async ({ page, campus, origin, link }) => {
+test('outdated connection link or someone else’s: the account isn’t replaced without asking', {}, async ({ page, campus, origin, link }) => {
   await page.locator('.feed-item').first().locator('button:has-text("Marquer comme lu")').click();
   await page.waitForSelector('.feed-item:not(.unread)');
   const read = () => page.locator('.feed-item:not(.unread)').count();
   const base = link.split('#')[0];
-  /** Ouvre un lien, répond à la question posée, et renvoie cette question. */
+  /** Opens a link, answers the question asked, and returns that question. */
   const open = async (url, accept) => {
     const asked = page.waitForEvent('dialog');
     await page.goto('about:blank');
@@ -465,21 +465,21 @@ test('lien de connexion périmé ou d’une autre personne : le compte n’est p
     await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
     return (await asked).message();
   };
-  const old = Buffer.from(JSON.stringify({ s: origin, n: 'Campus', t: 'jeton-perime' })).toString('base64url');
+  const old = Buffer.from(JSON.stringify({ s: origin, n: 'Campus', t: 'outdated-token' })).toString('base64url');
   assert.match(await open(`${base}#pair=${old}`, true), /pas valide/);
   assert.equal(await read(), 1);
-  assert.equal(await page.locator('.notice').count(), 0, 'l’ancien compte marche toujours');
+  assert.equal(await page.locator('.notice').count(), 0, 'the old account still works');
 
   const { call } = campus;
   campus.call = async (fn, args) => (fn === 'core_webservice_get_site_info' ? { ...(await call(fn, args)), userid: 88, fullname: 'Malo Perrin' } : call(fn, args));
   assert.match(await open(link, false), /נועה Lefèvre.*Malo Perrin/);
-  assert.equal(await read(), 1, 'refusé : rien ne change');
+  assert.equal(await read(), 1, 'refused: nothing changes');
   await open(link, true);
-  assert.equal(await read(), 0, 'accepté : on repart de zéro');
+  assert.equal(await read(), 0, 'accepted: start from scratch');
   assert.match(await page.textContent('.user-card'), /Malo Perrin/);
 });
 
-test('deux synchronisations en même temps : la plus ancienne n’écrase pas la plus récente', {}, async ({ page, campus }) => {
+test('two syncs at the same time: the older one doesn’t overwrite the more recent one', {}, async ({ page, campus }) => {
   await page.evaluate(async () => {
     const db = window.MoodleWebCore.openKV();
     const acc = await db.get('account');
@@ -490,7 +490,7 @@ test('deux synchronisations en même temps : la plus ancienne n’écrase pas la
       client.call = async (fn, args) => { const r = await call.call(client, fn, args); if (fn.startsWith('message_popup')) await wait(); return r; };
       return window.MoodleWebCore.syncOnce({ db, client, now });
     };
-    // La première a déjà lu les cours, mais traîne avant de finir
+    // The first one has already read the courses, but takes its time before finishing
     await new Promise((ready) => { window.slowSync = window.syncAt(t - 5, () => { ready(); return new Promise((r) => { window.release = r; }); }); });
     window.fastSync = () => window.syncAt(t);
   });
@@ -505,17 +505,17 @@ test('deux synchronisations en même temps : la plus ancienne n’écrase pas la
   assert.deepEqual(seen, { fast: 1, slow: 0, saved: true, returned: true });
 });
 
-test('un écran qui plante ne bloque pas le reste', { corrupt: true }, async ({ page }) => {
+test('a screen that crashes doesn’t block the rest', { corrupt: true }, async ({ page }) => {
   await page.click('.nav-item:has-text("Notes")');
   await page.waitForSelector('.empty:has-text("Un problème est survenu")');
   await page.click('.nav-item:has-text("Échéances")');
   await page.waitForSelector('.deadline-row');
 }, { quiet: true });
 
-test('téléphone : choisir les cours suivis', { context: PHONE }, async ({ page }) => {
+test('phone: choosing the followed courses', { context: PHONE }, async ({ page }) => {
   const unread = () => page.evaluate(() => Number(document.querySelector('.stat-value').textContent));
   const before = await unread();
-  // Le cours qui a le plus de nouveautés n'est plus suivi
+  // The course with the most news is no longer followed
   const target = await page.evaluate(async () => {
     const { feed } = await window.moodle.getState();
     const n = {};
@@ -527,40 +527,40 @@ test('téléphone : choisir les cours suivis', { context: PHONE }, async ({ page
   await page.click('.toolbar button:has-text("Choisir les cours suivis")');
   await page.waitForSelector('.modal .follow-list');
   assert.match(await page.textContent('.modal'), /66 sur 66 suivis/);
-  assert.deepEqual(await outside(page), [], 'liste des cours');
+  assert.deepEqual(await outside(page), [], 'list of courses');
   const name = await page.evaluate((id) => window.moodle.getState().then((s) => s.data.courses.find((c) => c.id === id).fullname), target.id);
   await page.fill('.modal input', name.slice(0, 12));
-  assert.equal(await page.locator('.modal .follow-list .notify-option').count(), 1, 'filtre');
+  assert.equal(await page.locator('.modal .follow-list .notify-option').count(), 1, 'filter');
   await page.locator(`.modal .follow-list .notify-option:has([title="${name}"]) .switch`).click();
   await page.waitForFunction(() => /65 sur 66 suivis/.test(document.querySelector('.modal').textContent));
   await page.click('.modal button[title="Fermer"]');
   assert.equal(await page.locator('.course-card.off').count(), 1);
-  assert.match(await page.locator('.course-card').last().textContent(), /Non suivi/, 'à la fin de la liste');
+  assert.match(await page.locator('.course-card').last().textContent(), /Non suivi/, 'at the end of the list');
   await page.locator('.bottom-nav button').nth(0).click();
-  assert.equal(await unread(), before - target.count, 'ses nouveautés ne comptent plus');
-  // Gardé après réouverture, et la tâche Android le reçoit avec les réglages
+  assert.equal(await unread(), before - target.count, 'its news no longer counts');
+  // Kept after reopening, and the Android task receives it with the settings
   await page.reload();
   await page.waitForSelector('.stat-value');
   assert.equal(await unread(), before - target.count);
   const s = await page.evaluate(() => window.moodle.getState().then((st) => st.settings));
   assert.deepEqual(s.unfollowed, [target.id]);
-  // Depuis la page du cours : « Suivre »
+  // From the page of the course: "Follow"
   await page.locator('.bottom-nav button').nth(2).click();
   await page.locator('.course-card.off').click();
-  assert.deepEqual(await outside(page), [], 'page du cours');
+  assert.deepEqual(await outside(page), [], 'course page');
   await page.click('.follow-btn:has-text("Suivre")');
   await page.waitForSelector('.follow-btn.on:has-text("Suivi")');
   await page.locator('.bottom-nav button').nth(0).click();
   assert.equal(await unread(), before);
 });
 
-test('déconnexion : confirmée, et rien ne reste', {}, async ({ page }) => {
+test('sign-out: confirmed, and nothing is left', {}, async ({ page }) => {
   await page.click('.nav-item:has-text("Échéances")');
   await page.locator('.course-nav .nav-item').first().click();
   page.once('dialog', (d) => d.dismiss());
   await page.click('.user-card button');
   await page.click('.modal button:has-text("Se déconnecter")');
-  assert.equal(await page.locator('.modal').count(), 1, 'refusée : on reste connecté');
+  assert.equal(await page.locator('.modal').count(), 1, 'refused: still signed in');
   page.once('dialog', (d) => d.accept());
   await page.click('.modal button:has-text("Se déconnecter")');
   await page.waitForSelector('.login-card');
@@ -573,7 +573,7 @@ test('déconnexion : confirmée, et rien ne reste', {}, async ({ page }) => {
 
 // ---------------------------------------------------------------------------
 
-/** Sert le dossier `site.dir` ; le fichier `site.slow` met 6 secondes à arriver. */
+/** Serves the folder `site.dir`; the file `site.slow` takes 6 seconds to arrive. */
 function serveWeb(site = { dir: WEB }) {
   const server = http.createServer(async (req, res) => {
     const file = path.join(site.dir, path.normalize(decodeURIComponent(req.url.split(/[?#]/)[0])).replace(/\/$/, '/index.html'));
@@ -585,7 +585,7 @@ function serveWeb(site = { dir: WEB }) {
   return new Promise((r) => { server.listen(0, '127.0.0.1', () => r(server)); });
 }
 
-/** Copie de la web-app, comme si une version suivante venait d'être publiée. */
+/** Copy of the web app, as if a next version had just been published. */
 function nextVersion() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moodleplus-web-'));
   fs.cpSync(WEB, dir, { recursive: true });
@@ -596,12 +596,12 @@ function nextVersion() {
   };
   edit('sw.js');
   edit('index.html');
-  edit('format.js', (s) => `${s}\nexport const suivante = 'nouvelle version';\n`);
-  edit('app.js', (s) => `${s.replace("} from './format.js", "suivante } from './format.js")}\ndocument.documentElement.dataset.test = suivante;\n`);
+  edit('format.js', (s) => `${s}\nexport const nextOne = 'new version';\n`);
+  edit('app.js', (s) => `${s.replace("} from './format.js", "nextOne } from './format.js")}\ndocument.documentElement.dataset.test = nextOne;\n`);
   return dir;
 }
 
-/** Un test : son propre faux Moodle et son propre navigateur vierge. */
+/** A test: its own fake Moodle and its own blank browser. */
 async function run(browser, base, { options, fn }) {
   const campus = createCampus();
   const server = await mock.start(0, campus);
@@ -618,7 +618,7 @@ async function run(browser, base, { options, fn }) {
       window.openedUrls = [];
       window.open = (url) => { window.openedUrls.push(url); return null; };
       if (!corrupt) return;
-      // Donnée inattendue : un cours sans liste de notes
+      // Unexpected data: a course without a list of grades
       let bridge;
       Object.defineProperty(window, 'moodle', {
         get: () => bridge,
@@ -636,7 +636,7 @@ async function run(browser, base, { options, fn }) {
       }
     }
     await fn({ page, context, server, campus, origin, link, opened: () => page.evaluate(() => window.openedUrls) });
-    if (!options.corrupt) assert.deepEqual(errors, [], 'erreurs dans la page');
+    if (!options.corrupt) assert.deepEqual(errors, [], 'errors in the page');
   } finally {
     await context.close();
     server.close();
@@ -664,6 +664,6 @@ async function run(browser, base, { options, fn }) {
   }));
   await browser.close();
   web.close();
-  console.log(failed ? `${failed} échec(s) sur ${wanted.length}` : `${wanted.length} tests réussis`);
+  console.log(failed ? `${failed} failure(s) out of ${wanted.length}` : `${wanted.length} tests passed`);
   process.exitCode = failed ? 1 : 0;
 })();

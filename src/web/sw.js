@@ -1,16 +1,16 @@
-// Service worker : garde l'interface en cache pour qu'elle s'ouvre même hors connexion ou avec un réseau très lent.
-// Les appels à Moodle (autre domaine) ne sont jamais interceptés.
-// D'autres sites peuvent partager la même adresse (GitHub Pages : <compte>.github.io/<projet>/) : on ne touche qu'à ce qui est à nous.
+// Service worker: keeps the interface in cache so that it opens even offline or on a very slow network.
+// Calls to Moodle (another domain) are never intercepted.
+// Other sites may share the same address (GitHub Pages: <account>.github.io/<project>/): only touch what is ours.
 const PREFIX = 'moodleplus-';
 const BUILD = '__BUILD__';
 const CACHE = PREFIX + BUILD;
-// Fichiers demandés avec le numéro de leur version (voir scripts/build-web.js) : ils ne changent jamais sous ce nom
+// Files requested with their version number (see scripts/build-web.js): they never change under that name
 const FILES = ['styles.css', 'app.js', 'web-bridge.js', 'vendor/htm-preact.js', 'shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'i18n.js', 'format.js'].map((f) => `${f}?v=${BUILD}`);
 const SHELL = ['./', 'index.html', ...FILES, 'manifest.webmanifest', 'icon-192.png'];
-const SLOW = 4000; // ms avant d'afficher la copie enregistrée si le réseau ne répond pas
+const SLOW = 4000; // ms before showing the saved copy when the network doesn't answer
 
 self.addEventListener('install', (e) => {
-  // « reload » : pas de fichiers d'une ancienne version gardés par le cache habituel du navigateur
+  // "reload": no files of an old version kept by the browser's usual cache
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
@@ -18,8 +18,8 @@ self.addEventListener('activate', (e) => {
 });
 
 /**
- * Fichier d'une version précise : copie enregistrée d'abord. Le reste (dont la page elle-même, qui dit quelle version charger) :
- * réseau d'abord, pour avoir la dernière version ; copie enregistrée si on est hors ligne, si le site est en panne ou trop lent.
+ * File of a precise version: saved copy first. The rest (including the page itself, which tells which version to load):
+ * network first, to get the latest version; saved copy when offline, or when the site is down or too slow.
  */
 async function respond(e) {
   const saved = async () => (await caches.match(e.request)) || (e.request.mode === 'navigate' ? caches.match('index.html') : undefined);
@@ -36,7 +36,7 @@ async function respond(e) {
   try {
     const res = await Promise.race([network, new Promise((r) => { setTimeout(r, SLOW, null); })]);
     if (res && res.ok) return res;
-  } catch { /* hors ligne */ }
+  } catch { /* offline */ }
   return (await saved()) || network;
 }
 self.addEventListener('fetch', (e) => {

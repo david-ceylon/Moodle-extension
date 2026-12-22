@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Garde-fou : les noms de plugins natifs utilisés par l'appli Android doivent être EXACTEMENT ceux
- * enregistrés par les bibliothèques officielles (sinon l'appel échoue sans bruit sur le téléphone).
+ * Safeguard: the names of the native plugins used by the Android app must be EXACTLY those
+ * registered by the official libraries (otherwise the call silently fails on the phone).
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,7 +15,7 @@ const registered = (pkg) => {
   return /registerPlugin\('([^']+)'/.exec(src)[1];
 };
 
-test('nom du plugin d’arrière-plan = celui de @capacitor/background-runner', () => {
+test('name of the background plugin = the one of @capacitor/background-runner', () => {
   assert.match(bridge, new RegExp(`PLUGIN_RUNNER = '${registered('@capacitor/background-runner')}'`));
 });
 
@@ -23,7 +23,7 @@ test('nom du plugin App = celui de @capacitor/app', () => {
   assert.match(bridge, new RegExp(`PLUGIN_APP = '${registered('@capacitor/app')}'`));
 });
 
-test('l’icône de notification existe dans le projet Android', () => {
+test('the notification icon exists in the Android project', () => {
   const runner = fs.readFileSync(path.join(root, 'src/runner/background.js'), 'utf8');
   const icon = /smallIcon: '([^']+)'/.exec(runner)[1];
   for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
@@ -31,7 +31,7 @@ test('l’icône de notification existe dans le projet Android', () => {
   }
 });
 
-test('la clé de configuration lue par le plugin Android est bien présente', () => {
+test('the configuration key read by the Android plugin is there', () => {
   const kt = fs.readFileSync(path.join(root, 'node_modules/@capacitor/background-runner/android/src/main/java/io/ionic/backgroundrunner/plugin/BackgroundRunner.kt'), 'utf8');
   const key = /plugins\.getJSONObject\("([^"]+)"\)/.exec(kt)[1];
   const cfg = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8'));

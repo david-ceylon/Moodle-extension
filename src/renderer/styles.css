@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Moodle+ — thème
+   Moodle+ — theme
    ========================================================================== */
 :root {
   --bg: #f5f6fa;
@@ -76,21 +76,21 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 .icon.sm { width: 15px; height: 15px; }
 .icon.lg { width: 22px; height: 22px; }
 
-/* ---------- Sens de lecture ----------
-   Les noms venant de Moodle portent dir="auto" : l'hébreu se lit de droite à gauche même dans l'interface en français.
-   Ils restent pourtant alignés comme le reste de l'écran. Seuls les longs textes (.rich sans .align) s'alignent
-   selon leur propre langue. */
+/* ---------- Reading direction ----------
+   Names coming from Moodle carry dir="auto": Hebrew reads from right to left even in the English interface.
+   They still stay aligned like the rest of the screen. Only long texts (.rich without .align) are aligned
+   according to their own language. */
 html[dir="ltr"] [dir="auto"], html[dir="ltr"] .align { text-align: left; }
 html[dir="rtl"] [dir="auto"], html[dir="rtl"] .align { text-align: right; }
 html .pill[dir="auto"], html .btn [dir="auto"] { text-align: center; }
-/* Textes sur plusieurs lignes : chaque ligne a son propre sens de lecture */
+/* Texts on several lines: each line has its own reading direction */
 .feed-text, .feedback { unicode-bidi: plaintext; }
-/* Noms de fichiers : souvent longs et différents seulement par la fin (« partie 1 », « partie 2 »), donc jamais coupés */
+/* File names: often long and only different at the end ("part 1", "part 2"), so never cut */
 .fname { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 html[dir="ltr"] .fname { text-align: left; }
 html[dir="rtl"] .fname { text-align: right; }
 
-/* ---------- Mise en page ---------- */
+/* ---------- Layout ---------- */
 .layout { display: grid; grid-template-columns: var(--sidebar) 1fr; height: 100vh; }
 .sidebar {
   background: var(--bg-elev);
@@ -100,7 +100,7 @@ html[dir="rtl"] .fname { text-align: right; }
 }
 .sidebar * { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 22px 18px 14px; }
-[data-os="darwin"] .brand { padding-top: 46px; } /* boutons de la fenêtre macOS */
+[data-os="darwin"] .brand { padding-top: 46px; } /* macOS window buttons */
 [data-os="darwin"][dir="rtl"] .topbar { padding-left: 88px; }
 .brand-logo {
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
@@ -154,7 +154,7 @@ kbd { font: 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 5px
 .notice > .icon { color: var(--warn); }
 .more { display: grid; place-items: center; padding: 18px; }
 
-/* ---------- Boutons ---------- */
+/* ---------- Buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 10px; font-weight: 580;
   border: 1px solid var(--border); background: var(--bg-elev); color: var(--text); white-space: nowrap;
@@ -172,7 +172,7 @@ kbd { font: 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 5px
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---------- Cartes ---------- */
+/* ---------- Cards ---------- */
 .card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .section-title { display: flex; align-items: center; gap: 10px; margin: 30px 0 12px; }
 .content-inner > :first-child > .section-title:first-child { margin-top: 0; }
@@ -185,7 +185,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .stat-value { font-size: 24px; font-weight: 760; line-height: 1.1; letter-spacing: -.02em; }
 .stat-label { font-size: 12.5px; color: var(--text-2); }
 
-/* ---------- Échéances ---------- */
+/* ---------- Deadlines ---------- */
 .deadline-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .deadline-card { padding: 14px 16px; border-radius: var(--radius); background: var(--bg-elev); border: 1px solid var(--border); text-align: start; position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 6px; }
 .deadline-card:hover { background: var(--bg-hover); }
@@ -211,7 +211,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .date-box .d { font-size: 19px; font-weight: 760; line-height: 1.1; }
 .date-box .m { font-size: 11px; text-transform: uppercase; color: var(--text-2); font-weight: 600; }
 
-/* ---------- Fil des nouveautés ---------- */
+/* ---------- "What's new" feed ---------- */
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .chip { padding: 6px 13px; border-radius: 99px; border: 1px solid var(--border); background: var(--bg-elev); font-weight: 560; font-size: 13px; color: var(--text-2); }
 .chip:hover { color: var(--text); }
@@ -229,11 +229,11 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .feed-title:hover { color: var(--accent-text); }
 .feed-text { color: var(--text-2); margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .feed-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-.feed-actions .btn.ghost:first-child { margin-inline-start: -10px; } /* icône alignée avec le texte au-dessus */
+.feed-actions .btn.ghost:first-child { margin-inline-start: -10px; } /* icon aligned with the text above */
 .grade-big { font-size: 22px; font-weight: 780; letter-spacing: -.02em; }
 
 .files { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-/* Un cours peut afficher des centaines de fichiers : ceux qui sont hors de l'écran ne sont pas dessinés. Hauteur fixe : la position de l'écran reste exacte. */
+/* A course can show hundreds of files: those outside the screen aren't drawn. Fixed height: the scroll position stays exact. */
 .file { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 10px; border-radius: 10px; background: var(--bg-soft); border: 1px solid transparent; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto none auto 42px; }
 .file:hover { border-color: var(--border); background: var(--bg-hover); }
 .file-ext { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: white; flex: none; letter-spacing: .02em; }
@@ -244,7 +244,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .file .file-actions { display: flex; gap: 2px; opacity: .6; }
 .file:hover .file-actions { opacity: 1; }
 
-/* ---------- Cours ---------- */
+/* ---------- Courses ---------- */
 .course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
 .course-card { overflow: hidden; text-align: start; padding: 0; display: flex; flex-direction: column; cursor: pointer; transition: transform .15s, box-shadow .15s; }
 .course-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
@@ -288,7 +288,7 @@ button.stat:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--bo
 .grade-row:last-child { border-bottom: 0; }
 .feedback { white-space: pre-line; overflow-wrap: anywhere; margin-top: 4px; }
 
-/* Textes de Moodle avec leurs liens */
+/* Moodle texts with their links */
 .rich p { margin: 0 0 .7em; white-space: pre-line; overflow-wrap: anywhere; }
 .rich p:last-child { margin-bottom: 0; }
 .rich.align p { text-align: inherit; }
@@ -324,7 +324,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
 .first-sync .progress { margin-bottom: 8px; }
 .first-sync .progress > div { transition: width .3s; }
 
-/* ---------- Connexion ---------- */
+/* ---------- Sign-in ---------- */
 .login-wrap { -webkit-app-region: drag; height: 100vh; display: grid; place-items: center; padding: 20px; overflow: auto;
   background: radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, #6a5cff 22%, transparent), transparent 60%),
               radial-gradient(900px 600px at 110% 110%, color-mix(in srgb, #b45cff 20%, transparent), transparent 60%), var(--bg); }
@@ -345,7 +345,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
 .divider { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12px; margin: 18px 0; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
-/* ---------- Superpositions ---------- */
+/* ---------- Overlays ---------- */
 .overlay { position: fixed; inset: 0; background: rgba(10, 12, 20, .45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); display: grid; place-items: start center; padding-top: 12vh; z-index: 50; animation: fade .12s; }
 .overlay:focus { outline: none; }
 @keyframes fade { from { opacity: 0; } }
@@ -383,11 +383,11 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
 }
 @media (max-width: 1100px) { .stats { grid-template-columns: repeat(2, 1fr); } .search-btn { width: 200px; } }
 
-/* ---------- Jumelage téléphone ---------- */
+/* ---------- Phone pairing ---------- */
 .pair { display: flex; gap: 20px; align-items: center; margin-top: 14px; }
 .qr { width: 200px; height: 200px; border-radius: 12px; background: white; padding: 8px; flex: none; image-rendering: pixelated; }
 
-/* ---------- Téléphone et tablette : barre en bas à la place du menu de gauche ---------- */
+/* ---------- Phone and tablet: bar at the bottom instead of the left menu ---------- */
 .mobile-only, .bottom-nav { display: none; }
 @media (max-width: 899px) {
   .layout { grid-template-columns: 1fr; height: 100dvh; }
@@ -415,7 +415,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .bn-badge { position: absolute; top: -5px; inset-inline-start: 13px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--danger); color: white; font-size: 10px; display: grid; place-items: center; }
 }
 
-/* ---------- Téléphone ---------- */
+/* ---------- Phone ---------- */
 @media (max-width: 760px) {
   body { font-size: 15px; }
   .hello { font-size: 22px; }
@@ -433,7 +433,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .toolbar.filters > .grow { display: none; }
   .feed-item { padding: 14px; gap: 10px; }
   .feed-icon { width: 34px; height: 34px; }
-  .feed-item .files { margin-inline-start: -44px; } /* fichiers sur toute la largeur, sous l'icône */
+  .feed-item .files { margin-inline-start: -44px; } /* files on the full width, under the icon */
   .feed-item.unread::after { top: 16px; inset-inline-end: 14px; }
   .course-grid { grid-template-columns: 1fr; }
   .course-hero { padding: 18px; border-radius: 14px; }
@@ -442,7 +442,7 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .tab { padding: 10px; }
   .module, .module-text { padding: 12px; }
   .section-summary, [dir="rtl"] .section-summary { padding: 0 12px 12px; }
-  /* Textes et fichiers d'une activité sur toute la largeur, sous son icône et son nom */
+  /* Texts and files of an activity on the full width, under its icon and its name */
   .module { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0 12px; }
   .module > .grow { display: contents; }
   .module > .grow > * { grid-column: 1 / -1; }
@@ -464,24 +464,24 @@ select.input { width: auto; max-width: 260px; padding: 7px 10px; text-overflow: 
   .pair { flex-direction: column; }
 }
 
-/* ---------- Cours suivis ---------- */
+/* ---------- Followed courses ---------- */
 .nav-item.off, .course-card.off { opacity: .55; }
 .follow-list { margin-top: 6px; }
 .follow-list .notify-option { padding-inline-end: 2px; }
 .btn.on-cover.follow-btn:not(.on) { background: rgba(255, 255, 255, .22); color: white; }
 
-/* ---------- Choix des notifications ---------- */
+/* ---------- Choice of notifications ---------- */
 .notify-options { padding: 4px 0 14px; border-bottom: 1px solid var(--border); margin-top: -6px; }
 .notify-option { display: flex; align-items: center; gap: 10px; padding: 7px 0 7px 4px; color: var(--text-2); cursor: pointer; }
 .notify-option .switch { transform: scale(.85); }
 
-/* ---------- Langues ---------- */
+/* ---------- Languages ---------- */
 .lang-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--bg-elev); }
 .lang-switch button { border: 0; background: none; padding: 5px 10px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .lang-switch button + button { border-inline-start: 1px solid var(--border); }
 .lang-switch button.active { background: var(--accent-fill); color: white; }
 
-/* ---------- Droite à gauche (hébreu) ---------- */
+/* ---------- Right to left (Hebrew) ---------- */
 [dir="rtl"] body { font-family: "Segoe UI", "Arial Hebrew", "Noto Sans Hebrew", Arial, -apple-system, sans-serif; }
 [dir="rtl"] .icon.flip-rtl { transform: scaleX(-1); }
 .brand-logo { direction: ltr; unicode-bidi: isolate; }
@@ -496,7 +496,7 @@ kbd { direction: ltr; unicode-bidi: isolate; }
   .spin { animation-duration: 2s !important; }
 }
 
-/* Vieux iPhone (avant iOS 16.2) : color-mix n'existe pas, ces fonds seraient transparents */
+/* Old iPhones (before iOS 16.2): color-mix doesn't exist, these backgrounds would be transparent */
 @supports not (color: color-mix(in srgb, red, blue)) {
   .topbar, .bottom-nav { background: var(--bg-elev); }
   .course-cover, .course-hero { background-color: #4a48c4; }

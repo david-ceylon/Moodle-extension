@@ -1,4 +1,4 @@
-// Moodle+ — interface (Preact + htm, sans étape de compilation)
+// Moodle+ — interface (Preact + htm, no build step)
 import { html, render, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useErrorBoundary } from '../../node_modules/htm/preact/standalone.module.js';
 import { t, setLang, getLang, langInfo, LANGS } from './i18n.js';
 import {
@@ -7,20 +7,20 @@ import {
 } from './format.js';
 
 const api = window.moodle;
-const IS_NATIVE = !!api.native; // appli Android (Capacitor)
-const IS_EXT = !!api.extension; // extension Chrome
-const IS_DESKTOP = api.platform !== 'web'; // application de bureau (Electron)
-const IS_WEB = !IS_DESKTOP && !IS_NATIVE && !IS_EXT; // web-app (iPhone…)
+const IS_NATIVE = !!api.native; // Android app (Capacitor)
+const IS_EXT = !!api.extension; // Chrome extension
+const IS_DESKTOP = api.platform !== 'web'; // desktop application (Electron)
+const IS_WEB = !IS_DESKTOP && !IS_NATIVE && !IS_EXT; // web app (iPhone…)
 const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/^Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
-const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone; // ouverte depuis l'écran d'accueil
-const CAN_BULK = IS_DESKTOP || IS_EXT; // « Tout télécharger » : ordinateur et extension Chrome
+const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone; // opened from the home screen
+const CAN_BULK = IS_DESKTOP || IS_EXT; // "Download all": computer and Chrome extension
 const ANDROID_APK_URL = 'https://github.com/david-ceylon/Moodle-extension/releases/download/android/Moodle-Plus.apk';
 const DEFAULT_SITE = 'moodle.jct.ac.il';
 const DAY = 86400;
-document.documentElement.dataset.os = api.os || ''; // macOS : les boutons de la fenêtre sont posés sur l'interface
+document.documentElement.dataset.os = api.os || ''; // macOS: the window buttons sit on top of the interface
 
 // ===========================================================================
-// Icônes (style « lucide », dessinées en SVG)
+// Icons ("lucide" style, drawn in SVG)
 // ===========================================================================
 const ICONS = {
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
@@ -68,7 +68,7 @@ function Icon({ name, cls = '' }) {
 }
 
 // ===========================================================================
-// Types d'activités et de fichiers
+// Kinds of activities and files
 // ===========================================================================
 const PALETTE = ['#5b5bf0', '#e5484d', '#12a594', '#e2711d', '#8e4ec6', '#2f6fe4', '#d6409f', '#1d9a57', '#c28a00', '#0891b2', '#6e56cf', '#e54666'];
 
@@ -110,15 +110,15 @@ const fileKind = (ext) => FILE_KINDS.find(([, , re]) => re.test(ext)) || ['', '#
 const isLink = (f) => f.type === 'url';
 
 // ===========================================================================
-// Outils
+// Tools
 // ===========================================================================
 const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
-// Textes traduits contenant un peu de HTML (<b>…</b>) : uniquement nos propres chaînes, jamais du contenu Moodle
+// Translated texts holding a little HTML (<b>…</b>): only our own strings, never Moodle content
 const tHtml = (key, ...a) => html`<span dangerouslySetInnerHTML=${{ __html: t(key, ...a) }}></span>`;
 const cover = (c) => `linear-gradient(135deg, ${c} 0%, color-mix(in srgb, ${c} 55%, #1a1040) 100%)`;
 const uid = () => Math.random().toString(36).slice(2);
 
-/** Message d'erreur lisible : « [code] texte » → traduction du code si elle existe. */
+/** Readable error message: "[code] text" → translation of the code, when there is one. */
 function cleanErr(err) {
   const msg = String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': /, '').replace(/^\w*Error: /, '');
   const m = /^\[(\w+)\]\s*(.*)$/s.exec(msg);
@@ -128,7 +128,7 @@ function cleanErr(err) {
 }
 const isCancelled = (err) => (err && err.code === 'cancelled') || /\[cancelled\]/.test(String(err && err.message));
 
-/** Rend un élément quelconque utilisable à la souris, au doigt et au clavier. */
+/** Makes any element usable with the mouse, a finger and the keyboard. */
 const press = (fn) => ({
   role: 'button',
   tabIndex: 0,
@@ -140,10 +140,10 @@ const press = (fn) => ({
   },
 });
 
-/** Toute la ligne ouvre l'élément (plus facile à toucher du doigt), sauf ses boutons et ses liens. */
+/** The whole row opens the item (easier to touch), except its buttons and links. */
 const pressRow = (open) => (e) => { if (!e.target.closest('button, a, [role="button"]') && !String(getSelection())) open(); };
 
-/** Progression de la synchronisation : suivie à part, pour ne pas redessiner tout l'écran à chaque étape. */
+/** Sync progress: tracked on its own, so that the whole screen isn't redrawn at each step. */
 let progress = null;
 const progressViews = new Set();
 api.on('sync:progress', (p) => { progress = p; progressViews.forEach((set) => set(p)); });
@@ -153,7 +153,7 @@ function useProgress() {
   return p;
 }
 
-/** Filtres et listes dépliées : retrouvés quand on revient à l'écran par « retour ». Sans nom, rien n'est gardé. */
+/** Filters and expanded lists: found again when coming "back" to the screen. Without a name, nothing is kept. */
 const kept = new Map();
 const forget = (prefix) => { for (const k of [...kept.keys()]) if (k.startsWith(prefix)) kept.delete(k); };
 function useKept(key, initial) {
@@ -162,14 +162,14 @@ function useKept(key, initial) {
 }
 
 // ===========================================================================
-// Petits composants réutilisables
-//   dir="auto" : chaque nom venant de Moodle garde son sens de lecture (hébreu ou non),
-//   mais reste aligné comme le reste de l'écran (voir styles.css).
+// Small reusable components
+//   dir="auto": each name coming from Moodle keeps its reading direction (Hebrew or not),
+//   but stays aligned with the rest of the screen (see styles.css).
 // ===========================================================================
 
 /**
- * Nom de fichier : l'extension reste collée au nom, et un nom long passe à la ligne au lieu d'être coupé (.fname).
- * Interface de gauche à droite : « 1 סיכום.pdf », comme sur l'ordinateur ; interface en hébreu : l'extension vient à la fin, à gauche.
+ * File name: the extension stays attached to the name, and a long name wraps instead of being cut (.fname).
+ * Left-to-right interface: "1 סיכום.pdf", as on a computer; Hebrew interface: the extension comes last, on the left.
  */
 function FileName({ name }) {
   const ext = extOf(name);
@@ -184,7 +184,7 @@ function FileIcon({ f, small }) {
     ${isLink(f) ? html`<${Icon} name="link" cls="sm" />` : ext ? ext.slice(0, 4).toUpperCase() : html`<${Icon} name="file" cls="sm" />`}</div>`;
 }
 
-/** Petites informations séparées par « · » ; chacune garde son sens de lecture. Si c'est « un nom : une valeur », chaque morceau est déjà isolé. */
+/** Small pieces of information separated by "·"; each keeps its reading direction. For "a name: a value", each part is already isolated. */
 function Meta({ items }) {
   return items.filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}${typeof x === 'string' ? html`<bdi>${x}</bdi>` : x}`);
 }
@@ -210,7 +210,7 @@ function FileRow({ f, ctx, isNew, onUse }) {
     </div>`;
 }
 
-/** Fichiers d'un dossier ou d'une nouveauté : les premiers (les nouveaux d'abord), le reste sur demande. */
+/** Files of a folder or of a feed item: the first ones (new ones on top), the rest on demand. */
 function FileList({ files, ctx, isNew = () => false, onUse, max = 6, kept: name }) {
   const [all, setAll] = useKept(name, false);
   const list = [...files].sort((a, b) => isNew(b) - isNew(a));
@@ -235,7 +235,7 @@ function Switch({ on, onChange, label }) {
   return html`<button type="button" class=${'switch' + (on ? ' on' : '')} onClick=${() => onChange(!on)} role="switch" aria-checked=${!!on} aria-label=${label}></button>`;
 }
 
-/** Suite d'une longue liste : ajoutée toute seule quand on arrive en bas (le bouton sert de secours). */
+/** Rest of a long list: added by itself when the bottom is reached (the button is a fallback). */
 function More({ left, onMore }) {
   const ref = useRef(null);
   const more = useRef(onMore);
@@ -249,7 +249,7 @@ function More({ left, onMore }) {
   return html`<div class="more" ref=${ref}><button class="btn" onClick=${onMore}>${t('common.more', left)}</button></div>`;
 }
 
-/** Texte venant de Moodle, avec ses liens cliquables et le sens de lecture de chaque paragraphe. */
+/** Text coming from Moodle, with clickable links and the reading direction of each paragraph. */
 function RichText({ text, links, ctx, cls = '' }) {
   const { paragraphs, rest } = useMemo(() => richText(text, links), [text, links]);
   const follow = (l) => (e) => { e.preventDefault(); e.stopPropagation(); ctx.openLink(l.url); };
@@ -260,7 +260,7 @@ function RichText({ text, links, ctx, cls = '' }) {
     </div>`;
 }
 
-/** Fenêtre au-dessus de l'écran. Un clic à côté la ferme, sauf s'il termine une sélection de texte commencée dedans. */
+/** Window on top of the screen. A click outside closes it, unless it ends a text selection started inside. */
 function Overlay({ onClose, children }) {
   const ref = useRef(null);
   const outside = useRef(false);
@@ -286,7 +286,7 @@ function LangSwitch({ onLang }) {
 const Steps = ({ keys }) => html`<div class="steps">${keys.map((k, i) => html`<div class="step"><div class="step-num">${i + 1}</div><div>${tHtml(k)}</div></div>`)}</div>`;
 
 // ===========================================================================
-// Écran de connexion
+// Sign-in screen
 // ===========================================================================
 function LoginCard({ title, intro, error, onLang, expired, onDemo, onOffline, busy, children }) {
   return html`
@@ -316,7 +316,7 @@ function LoginScreen({ onLoggedIn, expiredAccount, onOffline, onLang }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
 
-  /** Lance une action en affichant l'attente, puis l'erreur éventuelle (rien si l'utilisateur a lui-même annulé). */
+  /** Runs an action, showing that it is pending, then its error if any (nothing when the user cancelled it). */
   const attempt = async (setPending, fn) => {
     setError('');
     setPending(true);
@@ -324,13 +324,13 @@ function LoginScreen({ onLoggedIn, expiredAccount, onOffline, onLang }) {
   };
   const check = () => attempt(setBusy, async () => {
     setSite(await api.checkSite(url));
-    try { localStorage.setItem('lastSite', url); } catch { /* navigation privée */ }
+    try { localStorage.setItem('lastSite', url); } catch { /* private browsing */ }
   });
   const login = () => attempt(setWaiting, async () => onLoggedIn(await api.login({ siteUrl: site.siteUrl, siteName: site.siteName, launchUrl: site.launchUrl })));
   const pair = (link) => attempt(setBusy, async () => onLoggedIn(await api.pairWithLink(link)));
   const demo = () => attempt(setBusy, async () => onLoggedIn(await api.startDemo()));
 
-  // Session expirée : l'adresse est déjà connue, on prépare tout de suite le bouton « Se connecter »
+  // Session expired: the address is already known, so the "Sign in" button is prepared right away
   useEffect(() => { if (expiredAccount && !IS_WEB) check(); }, []);
 
   const card = { error, busy, onLang, onDemo: demo, onOffline, expired: !!expiredAccount };
@@ -363,25 +363,25 @@ function LoginScreen({ onLoggedIn, expiredAccount, onOffline, onLang }) {
     <//>`;
 }
 
-/** Web-app (iPhone) : connexion grâce à l'ordinateur, en scannant un QR code ou en collant le lien de connexion. */
+/** Web app (iPhone): signs in thanks to the computer, by scanning a QR code or pasting the connection link. */
 function PhoneLogin({ card, onPair }) {
   const [link, setLink] = useState('');
   const input = useRef(null);
   const type = (e) => {
     const text = e.target.value;
     setLink(text);
-    if (/#pair=[\w-]{20,}/.test(text)) onPair(text); // lien collé en entier : pas besoin d'un autre appui
+    if (/#pair=[\w-]{20,}/.test(text)) onPair(text); // whole link pasted: no need for another tap
   };
   const paste = async () => {
     let text = link.trim();
     if (!text) {
-      try { text = (await navigator.clipboard.readText()).trim(); } catch { /* refusé : l'utilisateur colle lui-même dans le champ */ }
+      try { text = (await navigator.clipboard.readText()).trim(); } catch { /* refused: the user pastes into the field */ }
     }
     if (text) onPair(text);
     else input.current.focus();
   };
   const android = /android/i.test(navigator.userAgent);
-  const fromHome = IS_IOS && IS_STANDALONE; // l'iPhone sépare les données de Safari et celles de l'écran d'accueil
+  const fromHome = IS_IOS && IS_STANDALONE; // the iPhone keeps Safari's data and the home screen app's data apart
   return html`
     <${LoginCard} ...${card} title=${t(card.expired ? 'phone.expired' : 'phone.title')} intro=${t(card.expired ? 'phone.expiredText' : 'phone.intro')}>
       ${android && html`
@@ -424,7 +424,7 @@ function PairingModal({ onClose, ctx }) {
 }
 
 // ===========================================================================
-// Barre latérale & barre du haut
+// Side bar & top bar
 // ===========================================================================
 const badgeText = (n) => (n > 99 ? '99+' : n);
 
@@ -477,7 +477,7 @@ function Sidebar({ ctx, route, state, counts }) {
 
 function Avatar({ user }) {
   const [broken, setBroken] = useState(false);
-  const real = user?.picture && !/\/u\/f[123]\b/.test(user.picture); // f1 : silhouette grise par défaut de Moodle
+  const real = user?.picture && !/\/u\/f[123]\b/.test(user.picture); // f1: Moodle's default grey silhouette
   useEffect(() => setBroken(false), [user?.picture]);
   return html`<div class="avatar">${real && !broken ? html`<img src=${user.picture} alt="" onError=${() => setBroken(true)} />` : initials(user?.fullname)}</div>`;
 }
@@ -517,7 +517,7 @@ function BottomNav({ ctx, route, counts }) {
     </nav>`;
 }
 
-/** Bandeau : dernière synchronisation ratée, ou session expirée mise de côté (« continuer hors ligne »). */
+/** Banner: last sync failed, or expired session put aside ("continue offline"). */
 function SyncNotice({ ctx, state, expired }) {
   const p = useProgress();
   if (p || (!expired && !state.syncError)) return null;
@@ -529,7 +529,7 @@ function SyncNotice({ ctx, state, expired }) {
     </div>`;
 }
 
-/** Juste après la connexion : les cours ne sont pas encore là. */
+/** Right after signing in: the courses aren't there yet. */
 function FirstSync({ ctx, state }) {
   const p = useProgress();
   if (!p && !state.syncing) {
@@ -552,7 +552,7 @@ function FirstSync({ ctx, state }) {
 const Crash = ({ error, onRetry }) => html`
   <div class="login-wrap"><div class="card login-card"><${Empty} icon="alert" title=${t('app.crash')} text=${cleanErr(error)}><button class="btn primary" onClick=${onRetry}>${t('common.retry')}</button><//></div></div>`;
 
-/** Si un écran plante (donnée inattendue de Moodle), le menu reste utilisable au lieu d'une page blanche. */
+/** If a screen crashes (unexpected Moodle data), the menu still works instead of showing a blank page. */
 function Safe({ children, ctx }) {
   const [error, reset] = useErrorBoundary((e) => console.error(e));
   if (!error) return children;
@@ -562,7 +562,7 @@ function Safe({ children, ctx }) {
 }
 
 // ===========================================================================
-// Vue « Nouveautés »
+// "What's new" view
 // ===========================================================================
 const FEED_FILTERS = ['all', 'files', 'activities', 'announcement', 'grade', 'notification'];
 const FEED_PAGE = 40;
@@ -594,7 +594,7 @@ function FeedItem({ item, ctx }) {
   const realFiles = files.filter((f) => !isLink(f));
   const read = () => { if (!item.read) ctx.markRead([item.id]); };
 
-  // Comme dans une boîte mail : lu quand la souris y reste un moment (et non quand elle ne fait que passer)
+  // As in a mailbox: read when the mouse stays on it for a while (not when it only passes by)
   const timer = useRef(0);
   const leave = () => clearTimeout(timer.current);
   const enter = (e) => { leave(); if (e.pointerType === 'mouse' && !item.read) timer.current = setTimeout(read, 2500); };
@@ -657,7 +657,7 @@ function FeedView({ ctx, state, counts }) {
   const [filter, setFilter] = useKept('feed:filter', 'all');
   const [unreadOnly, setUnreadOnly] = useKept('feed:unreadOnly', false);
   const [limit, setLimit] = useKept('feed:limit', FEED_PAGE);
-  // « Non lues seulement » : ce qu'on vient de lire reste en place, sinon la liste bouge pendant la lecture
+  // "Unread only": what has just been read stays in place, otherwise the list would move while reading
   const justRead = useRef(new Set());
   const list = useRef(null);
   const show = (f, only) => { justRead.current.clear(); setLimit(FEED_PAGE); setFilter(f); setUnreadOnly(only); };
@@ -708,7 +708,7 @@ function FeedView({ ctx, state, counts }) {
 }
 
 // ===========================================================================
-// Vue « Échéances »
+// "Deadlines" view
 // ===========================================================================
 function DeadlinesView({ ctx, state }) {
   const now = nowS();
@@ -757,7 +757,7 @@ function DeadlinesView({ ctx, state }) {
 }
 
 // ===========================================================================
-// Vue « Mes cours »
+// "My courses" view
 // ===========================================================================
 function CoursesView({ ctx, state, counts }) {
   const [q, setQ] = useKept('courses:q', '');
@@ -805,9 +805,9 @@ function CourseCard({ c, ctx, state, news }) {
 }
 
 // ===========================================================================
-// Vue d'un cours
+// Course view
 // ===========================================================================
-const isModuleFile = (m) => m.modname === 'resource' && m.files.length === 1; // une activité « fichier » = un seul fichier : on l'ouvre directement
+const isModuleFile = (m) => m.modname === 'resource' && m.files.length === 1; // a "file" activity = a single file: it is opened directly
 
 function ModuleRow({ m, ctx, counts, kept: name }) {
   const info = modInfo(m.modname);
@@ -853,7 +853,7 @@ function ModuleRow({ m, ctx, counts, kept: name }) {
     </div>`;
 }
 
-/** Texte (consignes, lien de visioconférence…) placé par l'enseignant entre deux activités. */
+/** Text (instructions, video-call link…) placed by the teacher between two activities. */
 const SectionText = ({ l, ctx }) => html`
   <div class="module module-text" id=${'mod-' + l.id}>
     <div class="grow">
@@ -862,10 +862,10 @@ const SectionText = ({ l, ctx }) => html`
     </div>
   </div>`;
 
-/** Une section sans rien à montrer n'est pas affichée. */
+/** A section with nothing to show isn't displayed. */
 const hasContent = (s) => !!(s.modules.length || s.summary || s.links || s.images || s.labels || s.availability);
 
-/** Tous les fichiers des cours : [{ f, m, s, course, text }] */
+/** All the files of the courses: [{ f, m, s, course, text }] */
 function collectFiles(courses) {
   const rows = [];
   for (const course of courses) for (const s of course.sections) for (const m of s.modules) for (const f of m.files) {
@@ -884,8 +884,8 @@ const SORTS = {
 const FILES_PAGE = 100;
 
 /**
- * Fichiers en tableau. Dans une fenêtre étroite il ne reste que le nom : le reste s'écrit dessous (classes wide-only et
- * narrow-only), et les boutons de tri des colonnes cachées se rangent à côté de « Nom ».
+ * Files as a table. In a narrow window only the name is left: the rest is written below it (classes wide-only and
+ * narrow-only), and the sort buttons of the hidden columns move next to "Name".
  */
 function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
   const [sort, setSort] = useKept(name + ':sort', { key: 'time', dir: -1 });
@@ -945,7 +945,7 @@ function FilesTable({ rows, ctx, counts, showCourse, kept: name }) {
     ${sorted.length > limit && html`<${More} left=${sorted.length - limit} onMore=${() => setLimit(limit + 2 * FILES_PAGE)} />`}`;
 }
 
-/** Partie d'un cours sans rien à montrer : vraiment vide, ou pas reçue de Moodle ('C' contenu, 'A' annonces, 'G' notes). */
+/** Part of a course with nothing to show: really empty, or not received from Moodle ('C' contents, 'A' announcements, 'G' grades). */
 function EmptyPart({ course, part, icon, title, text }) {
   const missing = course.missing?.includes(part);
   return html`<${Empty} icon=${missing ? 'alert' : icon} title=${missing ? t('course.missing') : title} text=${missing ? t('course.missingText') : text} />`;
@@ -957,9 +957,9 @@ function CourseView({ course, ctx, state, route, counts }) {
   const [q, setQ] = useKept(key + ':q', '');
   const tab = route.tab || 'content';
 
-  // Nouveauté touchée dans le fil, ou résultat de recherche : on déplie sa section, on y va et on la montre
+  // Feed item touched, or search result: expand its section, go to it and highlight it
   useEffect(() => {
-    const target = route.highlight; // numéro d'une activité ou d'un texte, « s12 » pour une section
+    const target = route.highlight; // id of an activity or a text, "s12" for a section
     if (!target) return undefined;
     const section = course.sections.find((s) => target === 's' + s.id || [...s.modules, ...(s.labels || [])].some((x) => x.id === target));
     if (!section) { ctx.toast(t('course.gone')); return undefined; }
@@ -1067,7 +1067,7 @@ function CourseView({ course, ctx, state, route, counts }) {
     </div>`;
 }
 
-/** Notes d'un cours : tout y est écrit, elles comptent donc comme lues (« Nouveau » reste affiché le temps de la visite). */
+/** Grades of a course: everything is written there, so they count as read ("New" stays for the time of the visit). */
 function CourseGrades({ course, ctx, counts }) {
   const fresh = useRef(new Set());
   counts.newGrades.forEach((k) => fresh.current.add(k));
@@ -1075,7 +1075,7 @@ function CourseGrades({ course, ctx, counts }) {
   return html`<${GradesList} course=${course} ctx=${ctx} fresh=${fresh.current} />`;
 }
 
-/** Le commentaire est donné sans ses liens, et la copie corrigée n'est que sur Moodle : un bouton mène à l'activité. */
+/** The feedback comes without its links, and the marked copy is only on Moodle: a button leads to the activity. */
 function GradesList({ course, ctx, fresh }) {
   const url = new Map(course.sections.flatMap((s) => s.modules).map((m) => [m.id, m.url]));
   if (!course.grades.length) return html`<${EmptyPart} course=${course} part="G" icon="award" title=${t('grades.none')} text=${t('grades.noneText')} />`;
@@ -1096,7 +1096,7 @@ function GradesList({ course, ctx, fresh }) {
 }
 
 // ===========================================================================
-// Vue « Tous les fichiers » et « Notes »
+// "All files" and "Grades" views
 // ===========================================================================
 function FilesView({ ctx, counts }) {
   const [q, setQ] = useKept('files:q', '');
@@ -1125,7 +1125,7 @@ function FilesView({ ctx, counts }) {
 }
 
 function GradesView({ ctx, counts }) {
-  // Les cours qui ont reçu une note le plus récemment d'abord
+  // Courses that got a grade most recently come first
   const last = (c) => c.grades.reduce((max, g) => Math.max(max, g.time || 0), 0);
   const courses = ctx.courses.filter((c) => c.grades.length || c.courseGrade).sort((a, b) => last(b) - last(a));
   if (!courses.length) return html`<div class="content-inner"><${Empty} icon="award" title=${t('grades.empty')} text=${t('grades.emptyText')} /></div>`;
@@ -1143,9 +1143,9 @@ function GradesView({ ctx, counts }) {
 }
 
 // ===========================================================================
-// Recherche (Ctrl/Cmd + K)
+// Search (Ctrl/Cmd + K)
 // ===========================================================================
-const SEARCH_GROUPS = [['courses', 12], ['activities', 25], ['sections', 10], ['files', 40], ['announcements', 15]]; // et nombre de résultats affichés
+const SEARCH_GROUPS = [['courses', 12], ['activities', 25], ['sections', 10], ['files', 40], ['announcements', 15]]; // and how many results are shown
 
 const linkTexts = (x) => (x.links || []).map((l) => l.text).join(' ');
 
@@ -1177,7 +1177,7 @@ function buildIndex(ctx) {
   return out;
 }
 
-/** Résultats par catégorie ; dans chacune, ceux dont le NOM correspond passent avant ceux trouvés dans le texte. */
+/** Results by category; in each one, those whose NAME matches come before those found in the text. */
 function search(index, q) {
   const words = normalize(q).split(' ').filter(Boolean);
   if (!words.length) return index.filter((r) => r.group === 'courses');
@@ -1193,7 +1193,7 @@ function Palette({ ctx, onClose }) {
   const [sel, setSel] = useState(0);
   const input = useRef(null);
   const list = useRef(null);
-  useLayoutEffect(() => input.current.focus(), []); // tout de suite : le clavier du téléphone ne s'ouvre que pendant l'appui
+  useLayoutEffect(() => input.current.focus(), []); // right away: the phone keyboard only opens during the tap
   const index = useMemo(() => buildIndex(ctx), [ctx.courses]);
   const results = useMemo(() => search(index, q), [index, q]);
   const run = (r) => { onClose(); r.run(ctx); };
@@ -1229,7 +1229,7 @@ function Palette({ ctx, onClose }) {
 }
 
 // ===========================================================================
-// Réglages & annonce
+// Settings & announcement
 // ===========================================================================
 const Setting = ({ title, text, wrap, children }) => html`
   <div class=${'setting' + (wrap ? ' wrap' : '')}>
@@ -1241,7 +1241,7 @@ function SettingsModal({ state, ctx, onClose }) {
   const s = state.settings;
   const set = ctx.setSettings;
   const where = IS_NATIVE ? 'native' : IS_EXT ? 'ext' : IS_WEB ? 'web' : 'app';
-  const permission = state.notifPermission; // web-app seulement
+  const permission = state.notifPermission; // web app only
   return html`
     <${Overlay} onClose=${onClose}>
       <div class="card modal">
@@ -1295,10 +1295,10 @@ function SettingsModal({ state, ctx, onClose }) {
     <//>`;
 }
 
-/** Cours suivis : les autres ne donnent ni notification, ni rappel, ni nouveauté dans le fil. */
+/** Followed courses: the others give no notification, no reminder and nothing in the feed. */
 function FollowModal({ ctx, onClose }) {
   const [q, setQ] = useState('');
-  // L'ordre reste celui de l'ouverture : un cours qu'on ne suit plus ne doit pas sauter en bas de la liste pendant qu'on choisit
+  // Keeps the order it opened with: a course that is no longer followed must not jump to the bottom while choosing
   const [order] = useState(() => new Map(ctx.courses.map((c, i) => [c.id, i])));
   const words = normalize(q).split(' ');
   const list = [...ctx.courses].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9)).filter((c) => { const name = normalize(`${c.fullname} ${c.shortname}`); return words.every((w) => name.includes(w)); });
@@ -1328,7 +1328,7 @@ function FollowModal({ ctx, onClose }) {
 function AnnouncementModal({ ctx, courseId, id, item, onClose }) {
   const course = ctx.course(courseId);
   const full = course?.announcements.find((x) => x.id === id);
-  // Trop ancienne (ou supprimée) pour être encore dans la liste du cours : on montre ce que le fil en a gardé
+  // Too old (or deleted) to still be in the course's list: show what the feed kept of it
   const a = full || { subject: item?.title || t('feed.announcement', ''), message: item?.text || '', author: item?.author, time: item?.time, attachments: [] };
   const url = `${ctx.siteUrl}/mod/forum/discuss.php?d=${id}`;
   return html`
@@ -1352,22 +1352,22 @@ function AnnouncementModal({ ctx, courseId, id, item, onClose }) {
 const TITLES = { feed: 'nav.feed', deadlines: 'nav.deadlines', courses: 'nav.courses', files: 'nav.files', grades: 'nav.grades' };
 const VIEWS = { feed: FeedView, deadlines: DeadlinesView, courses: CoursesView, files: FilesView, grades: GradesView };
 
-/** Langue au premier lancement : hébreu si le navigateur est en hébreu, sinon français (l'anglais se choisit dans les réglages). */
+/** Language on first launch: Hebrew if the browser is in Hebrew, otherwise French (English is chosen in the settings). */
 function resolveLang(code) {
   if (code && LANGS.some((l) => l.code === code)) return code;
   return /^(he|iw)/.test(navigator.language || '') ? 'he' : 'fr';
 }
 
-// L'écran affiché est gardé dans l'historique : « retour » (navigateur, Android, geste de l'iPhone) revient
-// à l'écran précédent au lieu de quitter l'appli. entry = { route, depth, key } ; key sert à retrouver la position.
+// The current screen is kept in the history: "back" (browser, Android, iPhone gesture) returns
+// to the previous screen instead of leaving the app. entry = { route, depth, key }; key is used to restore the position.
 const HOME = { route: { view: 'feed' }, depth: 0, key: 'home' };
 const savedEntry = (s) => (s && s.route && s.route.view ? { ...s, route: { ...s.route, highlight: undefined } } : HOME);
 function remember(entry, replace) {
-  try { window.history[replace ? 'replaceState' : 'pushState'](entry, ''); } catch { /* trop de changements d'écran d'affilée (Safari) */ }
+  try { window.history[replace ? 'replaceState' : 'pushState'](entry, ''); } catch { /* too many screen changes in a row (Safari) */ }
 }
 /**
- * Où en était la lecture, par écran de l'historique : le défilement et la première ligne visible. La ligne compte : dans
- * un long cours, celles jamais affichées n'ont qu'une hauteur estimée (content-visibility), le défilement seul tomberait à côté.
+ * Where the reading was, for each screen of the history: the scroll offset and the first visible row. The row matters: in
+ * a long course, rows never displayed only have an estimated height (content-visibility), so the offset alone would miss.
  */
 const positions = new Map();
 const rowsOf = (el) => [...el.querySelectorAll('.module, .file')];
@@ -1387,20 +1387,20 @@ function App() {
   const [state, setState] = useState(null);
   const [fatal, setFatal] = useState(null);
   const [entry, setEntry] = useState(() => savedEntry(window.history.state));
-  const [overlay, setOverlay] = useState(null); // fenêtre ouverte : { type: 'search' | 'settings' | 'pairing' | 'announcement', … }
+  const [overlay, setOverlay] = useState(null); // open window: { type: 'search' | 'settings' | 'pairing' | 'announcement', … }
   const [toasts, setToasts] = useState([]);
-  const [expired, setExpired] = useState(null); // session expirée : 'ask' (écran de connexion) ou 'offline' (on continue avec les données enregistrées)
+  const [expired, setExpired] = useState(null); // expired session: 'ask' (sign-in screen) or 'offline' (go on with the saved data)
   const content = useRef(null);
-  const live = useRef({}); // valeurs à jour pour ce qui s'exécute plus tard (événements, minuteries)
+  const live = useRef({}); // up-to-date values for what runs later (events, timers)
   live.current = { entry, overlay, state, signedOut: !state?.loggedIn || expired === 'ask' };
   const { route } = entry;
   const data = state?.loggedIn ? state.data : null;
   const feed = state?.feed || [];
   const unfollowed = state?.settings?.unfollowed;
-  const off = useMemo(() => new Set(unfollowed || []), [unfollowed]); // cours non suivis
+  const off = useMemo(() => new Set(unfollowed || []), [unfollowed]); // courses that aren't followed
 
   // ---------- Messages ----------
-  /** Affiche un message ; renvoie une fonction qui le retire. `sticky` : reste jusqu'à ce qu'on le retire. */
+  /** Shows a message; returns a function that removes it. `sticky`: stays until it is removed. */
   const toast = useCallback((text, { type = '', sticky = false } = {}) => {
     const id = uid();
     const close = () => setToasts((list) => list.filter((x) => x.id !== id));
@@ -1410,10 +1410,10 @@ function App() {
   }, []);
   const expiredAt = useRef(-Infinity);
   const fail = (e) => {
-    const explained = performance.now() - expiredAt.current < 1000; // l'écran « session expirée » vient de s'ouvrir
+    const explained = performance.now() - expiredAt.current < 1000; // the "session expired" screen has just opened
     if (!explained && !isCancelled(e)) toast(cleanErr(e), { type: 'error' });
   };
-  /** Exécute une action en signalant son échec. L'appel part tout de suite : l'iPhone n'ouvre un onglet que pendant l'appui. */
+  /** Runs an action and reports its failure. The call starts at once: the iPhone only opens a tab during the tap. */
   const attempt = async (fn) => { try { return await fn(); } catch (e) { fail(e); return undefined; } };
 
   // ---------- Navigation ----------
@@ -1430,12 +1430,12 @@ function App() {
     if (same && !next.highlight && content.current) content.current.scrollTop = 0;
   };
   const replace = (next) => { const e = { ...live.current.entry, route: next }; remember(e, true); setEntry(e); };
-  /** Nouvelle connexion ou déconnexion : on repart du premier écran, sans rien garder du compte précédent. */
+  /** New sign-in or sign-out: start again from the first screen, keeping nothing of the previous account. */
   const restart = () => {
     kept.clear();
     positions.clear();
     setOverlay(null);
-    if (live.current.entry.depth > 0) window.history.go(-live.current.entry.depth); // revient au premier écran de l'historique
+    if (live.current.entry.depth > 0) window.history.go(-live.current.entry.depth); // goes back to the first screen of the history
     else remember(HOME, true);
     setEntry(HOME);
   };
@@ -1444,25 +1444,25 @@ function App() {
     if (open) return setOverlay(null);
     if (!signedOut && cur.depth > 0) return window.history.back();
     if (!signedOut && cur.route.view !== 'feed') return replace(HOME.route);
-    if (api.exitApp) api.exitApp(); // Android : réduit l'appli
+    if (api.exitApp) api.exitApp(); // Android: minimises the app
   };
   useLayoutEffect(() => { if (content.current) restorePosition(content.current, positions.get(entry.key)); }, [entry.key]);
 
-  // ---------- Démarrage et événements ----------
+  // ---------- Start and events ----------
   const handlers = useRef({});
   handlers.current = { go, back };
   const start = () => {
     setFatal(null);
     api.getState().then((s) => {
       setState(s);
-      if (s.route) handlers.current.go(s.route); // ouvert en touchant une notification
+      if (s.route) handlers.current.go(s.route); // opened by touching a notification
     }).catch(setFatal);
   };
   useEffect(() => {
     start();
     const onPop = (e) => {
       const { entry: cur, overlay: open } = live.current;
-      if (open) { // « retour » ferme d'abord la fenêtre ouverte
+      if (open) { // "back" first closes the open window
         setOverlay(null);
         remember(cur, false);
         return;
@@ -1481,7 +1481,7 @@ function App() {
     return () => offs.forEach((f) => f && f());
   }, []);
 
-  // Durées et comptes à rebours : l'écran est rafraîchi toutes les 30 s, et dès qu'on revient sur l'appli
+  // Durations and countdowns: the screen is refreshed every 30 s, and as soon as the app is shown again
   const [, setTick] = useState(0);
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible') setTick((x) => x + 1); };
@@ -1498,25 +1498,25 @@ function App() {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (!e.key) return; // remplissage automatique du navigateur
+      if (!e.key) return; // browser autofill
       if (e.key === 'Escape') return setOverlay(null);
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      // Clavier hébreu : la touche K donne « ל » → on regarde alors la touche elle-même
+      // Hebrew keyboard: the K key gives "ל" → look at the key itself
       const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : String(e.code).replace(/^Key/, '').toLowerCase();
       if (key === 'k' && data) { e.preventDefault(); setOverlay((open) => (open?.type === 'search' ? null : { type: 'search' })); }
-      if (key === 'r' && IS_DESKTOP && data) { e.preventDefault(); ctx.sync(); } // dans un navigateur, Ctrl+R recharge la page
+      if (key === 'r' && IS_DESKTOP && data) { e.preventDefault(); ctx.sync(); } // in a browser, Ctrl+R reloads the page
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // ---------- Données calculées ----------
+  // ---------- Computed data ----------
   const { courses, byId, colors, fileCounts } = useMemo(() => {
     const list = data?.courses || [];
     const activity = new Map(list.map((c) => [c.id, courseActivity(c)]));
     return {
-      // Favoris d'abord, puis les plus récents ; à la fin, ceux que l'étudiant a masqués dans Moodle
-      // Les cours non suivis tout à la fin
+      // Favourites first, then the most recent ones; at the end, those the student hid in Moodle
+      // Courses that aren't followed come last
       courses: [...list].sort((a, b) => (off.has(a.id) - off.has(b.id)) || (b.favourite - a.favourite) || (a.hidden - b.hidden) || activity.get(b.id) - activity.get(a.id)),
       byId: new Map(list.map((c) => [c.id, c])),
       colors: new Map([...list].sort((a, b) => a.id - b.id).map((c, i) => [c.id, PALETTE[i % PALETTE.length]])),
@@ -1524,28 +1524,28 @@ function App() {
     };
   }, [data, off]);
 
-  // Les nouveautés et échéances des cours non suivis n'apparaissent pas (la page du cours montre quand même ses échéances)
+  // News and deadlines of courses that aren't followed don't appear (the course page still shows its deadlines)
   const shown = useMemo(() => (data ? { ...state, feed: feed.filter((i) => !off.has(i.courseId)), data: { ...data, deadlines: (data.deadlines || []).filter((d) => !off.has(d.courseId)) } } : state), [state, off]);
   const news = useMemo(() => {
     const unread = (shown?.feed || []).filter((i) => !i.read);
     const byCourse = {};
     const newModules = new Set();
-    const newFiles = new Set(); // seulement les fichiers ajoutés ou modifiés, pas tout le dossier qui les contient
+    const newFiles = new Set(); // only the files added or changed, not the whole folder that holds them
     const newAnnouncements = new Set();
-    const newGrades = new Set(); // « cours:note »
+    const newGrades = new Set(); // "course:grade"
     for (const i of unread) {
       if (i.courseId) byCourse[i.courseId] = (byCourse[i.courseId] || 0) + 1;
       if (i.moduleId && i.type !== 'grade') newModules.add(i.moduleId);
       for (const f of i.files || []) newFiles.add(`${i.moduleId}:${f.path}`);
       if (i.type === 'announcement') newAnnouncements.add(i.announcementId);
-      if (i.type === 'grade') newGrades.add(i.id.split(':').slice(1, 3).join(':')); // g:<cours>:<note>:…
+      if (i.type === 'grade') newGrades.add(i.id.split(':').slice(1, 3).join(':')); // g:<course>:<grade>:…
     }
     return { unread: unread.length, byCourse, newModules, newFiles, newAnnouncements, newGrades };
   }, [shown]);
   const now = nowS();
   const due = (days) => (shown?.data?.deadlines || []).filter((d) => d.time > now && d.time < now + days * DAY).length;
   const counts = { ...news, urgent: due(2), week: due(7) };
-  if (route.fresh) { // nouveauté qu'on vient de toucher : elle compte comme lue, mais l'écran du cours montre encore ce qui est nouveau
+  if (route.fresh) { // feed item just touched: it counts as read, but the course screen still shows what is new
     counts.newModules = new Set([...news.newModules, route.fresh.id]);
     counts.newFiles = new Set([...news.newFiles, ...route.fresh.files.map((f) => `${route.fresh.id}:${f}`)]);
   }
@@ -1569,7 +1569,7 @@ function App() {
     openPairing: () => setOverlay({ type: 'pairing' }),
     openFollow: () => setOverlay({ type: 'follow' }),
     follows: (id) => !off.has(id),
-    /** Suit (ou ne suit plus) un ou plusieurs cours. Le Moodle est noté : ces numéros ne valent que pour lui. */
+    /** Follows (or stops following) one or several courses. The Moodle is noted: these ids only make sense there. */
     setFollow: (ids, on) => {
       const next = new Set(off);
       for (const id of [].concat(ids)) { if (on) next.delete(id); else next.add(id); }
@@ -1595,19 +1595,19 @@ function App() {
 
     openInMoodle: (url) => attempt(() => api.openInMoodle(url)),
     openFile: (f) => {
-      // Sur l'ordinateur, le fichier est d'abord téléchargé : le message reste affiché pendant ce temps
+      // On the computer, the file is downloaded first: the message stays meanwhile
       const done = IS_DESKTOP ? toast(t('toast.opening', isolate(f.name)), { sticky: true }) : () => {};
       return attempt(() => api.openFile({ url: f.url, name: f.name, time: f.time })).finally(done);
     },
-    /** Lien trouvé dans un cours ou une annonce : fichier ou page de Moodle (ouverts déjà connecté), sinon le navigateur. */
+    /** Link found in a course or an announcement: Moodle file or page (opened signed in), otherwise the browser. */
     openLink: (url) => {
       let ours = false;
-      try { ours = new URL(url).host === new URL(state.account.siteUrl).host; } catch { /* adresse incomplète : refusée plus loin */ }
+      try { ours = new URL(url).host === new URL(state.account.siteUrl).host; } catch { /* incomplete address: refused later on */ }
       if (ours && /\/pluginfile\.php\//.test(url)) return ctx.openFile({ url, name: fileNameOf(url) });
       return attempt(() => (ours ? api.openInMoodle(url) : api.openExternal(url)));
     },
     saveFile: async (f) => { if (await attempt(() => api.saveFile({ url: f.url, name: f.name }))) toast(t('toast.saved')); },
-    /** `list` : [[fichier, activité?], …] — rangés dans un sous-dossier par dossier Moodle. */
+    /** `list`: [[file, activity?], …] — stored in one subfolder per Moodle folder. */
     saveMany: async (list, folderName) => {
       const files = list.map(([f, m]) => ({ url: f.url, name: f.name, size: f.size, folder: [m && m.modname === 'folder' ? m.name.replace(/\//g, '-') : '', subfolder(f)].filter(Boolean).join('/') }));
       const done = toast(t('toast.downloading', files.length), { sticky: true });
@@ -1619,7 +1619,7 @@ function App() {
     copyMyLink: () => attempt(async () => { await api.copy(await api.pairingLink()); toast(t('set.linkCopied')); }),
     copyToken: () => window.confirm(t('set.mcpConfirm')) && attempt(async () => { await api.copy((await api.exportToken()).token); toast(t('set.mcpCopied')); }),
     setSettings: (patch) => attempt(async () => {
-      setState((s) => ({ ...s, settings: { ...s.settings, ...patch } })); // tout de suite : un interrupteur ne doit pas attendre
+      setState((s) => ({ ...s, settings: { ...s.settings, ...patch } })); // right away: a switch must not wait
       const settings = await api.setSettings(patch);
       setState((s) => ({ ...s, settings }));
     }),
@@ -1676,7 +1676,7 @@ function App() {
     ${toastZone}`;
 }
 
-/** Dernier filet : une erreur en dehors des écrans (menu, recherche, réglages…) ne laisse pas une page blanche. */
+/** Last safety net: an error outside the screens (menu, search, settings…) doesn't leave a blank page. */
 function Root() {
   const [error, reset] = useErrorBoundary((e) => console.error(e));
   return error ? html`<${Crash} error=${error} onRetry=${reset} />` : html`<${App} />`;

@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Construit l'extension Chrome dans dist-extension/ (à charger via chrome://extensions → « Charger l'extension non empaquetée »).
- * Même interface et même logique que la web-app : on part de la construction web, puis on ajoute
- * le manifeste, la tâche de fond et les icônes de l'extension.
- *   node scripts/build-extension.js          (EXT_DEV=1 : autorise aussi http://127.0.0.1 pour les tests)
+ * Builds the Chrome extension in dist-extension/ (to be loaded with chrome://extensions → "Load unpacked").
+ * Same interface and same logic as the web app: start from the web build, then add
+ * the manifest, the background task and the icons of the extension.
+ *   node scripts/build-extension.js          (EXT_DEV=1: also allows http://127.0.0.1 for the tests)
  */
 const fs = require('fs');
 const path = require('path');
@@ -17,9 +17,9 @@ execFileSync(process.execPath, [path.join(__dirname, 'build-web.js')], { env: { 
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(web, out, { recursive: true });
 
-// Fichiers propres à la web-app publique, inutiles dans l'extension
+// Files that belong to the public web app, useless in the extension
 for (const f of ['sw.js', 'manifest.webmanifest', '.nojekyll', 'apple-touch-icon.png', 'icon-maskable.png']) fs.rmSync(path.join(out, f), { force: true });
-// La page de l'extension : pas de balise CSP (Chrome applique déjà la sienne, stricte) ni de manifeste web
+// The page of the extension: no CSP tag (Chrome already applies its own strict one) and no web manifest
 const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8')
   .replace(/\s*<meta http-equiv="Content-Security-Policy"[^>]*>/, '')
   .replace(/\s*<link rel="manifest"[^>]*>/, '')
@@ -34,4 +34,4 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manife
 manifest.version = require(path.join(root, 'package.json')).version;
 if (process.env.EXT_DEV) manifest.host_permissions.push('http://127.0.0.1/*', 'http://localhost/*');
 fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
-console.log('Extension construite dans', path.relative(root, out));
+console.log('Extension built in', path.relative(root, out));

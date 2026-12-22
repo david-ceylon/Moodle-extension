@@ -23,7 +23,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Toucher une notification Moodle+ (envoyée par la tâche d'arrière-plan) ouvre l'appli -->
+            <!-- Touching a Moodle+ notification (sent by the background task) opens the app -->
             <intent-filter>
                 <action android:name=".NOTIFICATION_CLICKED" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,12 +45,12 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Notifications (nouveautés et rappels d'échéance) -->
+    <!-- Notifications (news and deadline reminders) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Le plugin d'arrière-plan déclare aussi la localisation : Moodle+ n'en a pas besoin, on la retire. -->
+    <!-- The background plugin also declares location access: Moodle+ doesn't need it, so it is removed. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
-    <!-- Pas de notifications programmées à l'heure près : les rappels partent lors des vérifications périodiques. -->
+    <!-- No notifications scheduled to the minute: reminders leave during the regular checks. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>

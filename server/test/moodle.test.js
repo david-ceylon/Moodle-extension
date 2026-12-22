@@ -117,7 +117,7 @@ test('texts and links written by the teachers are available', async () => {
   assert.deepStrictEqual(c.sections[0].texts[0].links, [{ text: 'הקלטות', url: 'https://exemple.test/enregistrements' }]);
   assert.strictEqual(c.sections[0].links[0].url, 'https://exemple.test/syllabus');
   assert.strictEqual(c.sections[0].activities[1].files[0].url, 'https://visio.test/j/1?token=OTHER', 'a link to another site is left as it is');
-  assert.match(c.sections[1].activities[0].files[0].url, /^https:\/\/moodle\.demo-universite\.fr\/pluginfile\.php\/.*דף%20עבודה%202\.pptx\?forcedownload=1$/);
+  assert.match(c.sections[1].activities[0].files[0].url, /^https:\/\/moodle\.demo-university\.example\/pluginfile\.php\/.*דף%20עבודה%202\.pptx\?forcedownload=1$/);
   const a = await service.announcements({ course: 300 });
   assert.strictEqual(a.count, 4);
   assert.deepStrictEqual(a.announcements[3].links, [{ text: 'Plan du bâtiment', url: 'https://exemple.test/plan' }]);
@@ -128,7 +128,7 @@ test('texts and links written by the teachers are available', async () => {
   assert.ok(intro.results.some((r) => r.kind === 'text' && r.links.some((l) => l.url === 'https://exemple.test/syllabus')));
   const sections = (await service.course(300)).sections;
   assert.strictEqual(sections.at(-1).availability, 'Disponible à partir du 3 mars');
-  assert.deepStrictEqual(sections[1].activities[2].images, ['https://moodle.demo-universite.fr/pluginfile.php/9002/mod_page/intro/plan.png']);
+  assert.deepStrictEqual(sections[1].activities[2].images, ['https://moodle.demo-university.example/pluginfile.php/9002/mod_page/intro/plan.png']);
   assert.ok(!JSON.stringify([c, a, found]).includes('SECRET'));
 });
 

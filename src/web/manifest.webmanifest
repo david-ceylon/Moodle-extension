@@ -1,7 +1,7 @@
 {
   "name": "Moodle+",
   "short_name": "Moodle+",
-  "description": "Toutes les nouveautés de vos cours Moodle.",
+  "description": "Everything new in your Moodle courses.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

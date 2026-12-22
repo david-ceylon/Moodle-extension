@@ -1,5 +1,5 @@
-// Moodle+ — traductions de l'interface : français (par défaut), anglais, hébreu (de droite à gauche).
-// Usage : t('clé', ...arguments). Une valeur peut être une chaîne ou une fonction (pluriels, variables).
+// Moodle+ — translations of the interface: French (default), English, Hebrew (right to left).
+// Usage: t('key', ...arguments). A value can be a string or a function (plurals, variables).
 
 export const LANGS = [
   { code: 'fr', label: 'Français', locale: 'fr-FR', dir: 'ltr' },
@@ -9,15 +9,15 @@ export const LANGS = [
 
 const plural = (single) => (n, one, many) => `${n} ${single(n) ? one : many}`;
 const pl = plural((n) => n === 1);
-const plFr = plural((n) => n < 2); // « 0 fichier » en français, « 0 files » en anglais
-/** « Noté il y a 3 jours », mais « Noté le 12 nov. 2026 » (voir fmtRelative : une date se termine par l'année). */
+const plFr = plural((n) => n < 2); // "0 fichier" in French, "0 files" in English
+/** "Graded 3 days ago", but "Graded on 12 Nov 2026" (see fmtRelative: a date ends with the year). */
 const on = (word) => (rel) => (/\d{4}$/.test(rel) ? word + rel : rel);
 const onFr = on('le ');
 const onEn = on('on ');
 const onHe = on('ב-');
 
 const fr = {
-  // Généralités
+  // General
   'app.tagline': 'Toutes les nouveautés de vos cours, dans une interface claire. Connectez-vous avec le compte de votre établissement.',
   'common.or': 'ou',
   'common.open': 'Ouvrir',
@@ -42,7 +42,7 @@ const fr = {
   'time.in': (d) => `Dans ${d}`,
   'dur': (d, h, m) => (d ? `${d} j${h && d < 7 ? ` ${h} h` : ''}` : h ? `${h} h${m ? ' ' + String(m).padStart(2, '0') : ''}` : `${m || 1} min`),
 
-  // Types d'activités
+  // Kinds of activities
   'mod.resource': 'Fichier', 'mod.folder': 'Dossier', 'mod.assign': 'Devoir', 'mod.quiz': 'Test', 'mod.url': 'Lien', 'mod.forum': 'Forum',
   'mod.page': 'Page', 'mod.book': 'Livre', 'mod.lesson': 'Leçon', 'mod.glossary': 'Glossaire', 'mod.wiki': 'Wiki', 'mod.choice': 'Sondage',
   'mod.feedback': 'Questionnaire', 'mod.workshop': 'Atelier', 'mod.h5pactivity': 'H5P', 'mod.scorm': 'SCORM', 'mod.bigbluebuttonbn': 'Visio',
@@ -52,7 +52,7 @@ const fr = {
   'new.feedback': 'Nouveau questionnaire', 'new.bigbluebuttonbn': 'Nouvelle visio', 'new.zoom': 'Nouvelle visio', 'new.h5pactivity': 'Nouvelle activité H5P',
   'new.other': 'Nouvelle activité',
 
-  // Connexion
+  // Sign-in
   'login.welcome': 'Bienvenue sur Moodle+',
   'login.expired': 'Session expirée',
   'login.expiredText': 'Reconnectez-vous pour recevoir les nouveautés. Vos cours et vos éléments déjà lus sont conservés.',
@@ -99,7 +99,7 @@ const fr = {
   'user.demo': 'Mode démo', 'user.connected': 'Connecté',
   'top.search': 'Rechercher…', 'top.syncing': 'Synchronisation…', 'top.synced': (rel) => `Synchro ${onFr(rel)}`, 'top.syncNow': 'Synchroniser maintenant',
 
-  // Nouveautés
+  // What's new
   'feed.filter.all': 'Tout', 'feed.filter.files': 'Fichiers & dossiers', 'feed.filter.activities': 'Activités',
   'feed.filter.announcement': 'Annonces', 'feed.filter.grade': 'Notes', 'feed.filter.notification': 'Notifications',
   'feed.newFiles': (n) => (n === 1 ? 'Nouveau fichier' : `${n} nouveaux fichiers`),
@@ -123,11 +123,11 @@ const fr = {
   'feed.emptyFilter': 'Aucun élément ne correspond à ce filtre.',
   'feed.emptyAll': 'Les prochains fichiers, dossiers, annonces et notes publiés sur Moodle apparaîtront ici.',
 
-  // Échéances
+  // Deadlines
   'dl.overdue': 'En retard', 'dl.today': 'Aujourd’hui', 'dl.tomorrow': 'Demain', 'dl.week': 'Dans les 7 jours', 'dl.later': 'Plus tard',
   'dl.none': 'Aucune échéance', 'dl.noneText': 'Aucun devoir ni test à venir. Profitez-en !',
 
-  // Cours
+  // Courses
   'courses.filter': 'Filtrer les cours…',
   'follow.title': 'Cours suivis', 'follow.choose': 'Choisir les cours suivis',
   'follow.text': 'Notifications, rappels et nouveautés seulement pour les cours suivis. Les autres restent dans « Mes cours ».',
@@ -164,11 +164,11 @@ const fr = {
   'grades.empty': 'Aucune note', 'grades.emptyText': 'Aucune note n’a encore été publiée (ou votre Moodle ne les rend pas accessibles).',
   'grades.total': (g) => `Total : ${g}`,
 
-  // Recherche
+  // Search
   'search.courses': 'Cours', 'search.activities': 'Activités', 'search.sections': 'Sections et consignes', 'search.files': 'Fichiers', 'search.announcements': 'Annonces',
   'search.placeholder': 'Cours, activités, fichiers, annonces…', 'search.esc': 'Échap', 'search.none': (q) => `Aucun résultat pour « ${q} »`,
 
-  // Réglages
+  // Settings
   'set.title': 'Réglages',
   'set.phone': '📱 Moodle+ sur le téléphone',
   'set.phoneText': 'Affiche un QR code : scannez-le avec le téléphone pour y retrouver vos cours, sans refaire la 2FA.',
@@ -214,7 +214,7 @@ const fr = {
   'set.logoutConfirm': 'Se déconnecter ? Les données enregistrées ici (cours, éléments déjà lus) seront effacées.',
   'set.forgetConfirm': 'Oublier cet appareil ? Vos données, les fichiers ouverts depuis l’appli (pas ceux que vous avez enregistrés ailleurs) et les cookies de connexion seront effacés. La double authentification sera redemandée.',
 
-  // Annonce, application
+  // Announcement, application
   'ann.date': (date, hour) => `${date} à ${hour}`,
   'ann.empty': 'Cette annonce ne contient pas de texte.',
   'ann.partial': 'Cette annonce n’est plus dans la liste du cours : voici ce que Moodle+ en a gardé.',
@@ -235,7 +235,7 @@ const fr = {
   'toast.folderSaved': 'Dossier enregistré ✓',
   'toast.partial': (ok, failed) => `${plFr(ok, 'fichier enregistré', 'fichiers enregistrés')}, ${failed} en échec`,
 
-  // Erreurs (codes envoyés par l'ordinateur, le téléphone ou l'extension)
+  // Errors (codes sent by the computer, the phone or the extension)
   'err.cancelled': 'Connexion annulée.',
   'err.invalidToken': 'Jeton de connexion invalide reçu de Moodle.',
   'err.wsDisabled': 'Ce Moodle n’autorise pas la connexion par l’application mobile (services web désactivés).',
@@ -568,7 +568,7 @@ export const getLang = () => current;
 export const langInfo = () => LANGS.find((l) => l.code === current) || LANGS[0];
 export const locale = () => langInfo().locale;
 
-/** Traduit une clé ; si une traduction manque, retombe sur le français, puis sur la clé elle-même. */
+/** Translates a key; if a translation is missing, falls back to French, then to the key itself. */
 export function t(key, ...args) {
   const v = DICTS[current][key] ?? fr[key];
   if (v === undefined) return key;

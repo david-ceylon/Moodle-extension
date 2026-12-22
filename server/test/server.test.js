@@ -145,8 +145,8 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     assert.ok(news.items.length >= 1);
     assert.ok(news.items.some((i) => i.type === 'new_files' || i.type === 'files_added'), JSON.stringify(news.items[0]));
 
-    const course = parse(await call('moodle_course', { course: 'Algorithmique' }));
-    assert.strictEqual(course.short_name, 'INF301');
+    const course = parse(await call('moodle_course', { course: 'Algorithms' }));
+    assert.strictEqual(course.short_name, 'CS301');
     assert.ok(course.sections.length > 3);
     const section = parse(await call('moodle_course', { course: course.id, section: course.sections[1].name }));
     assert.deepStrictEqual(section.sections, [course.sections[1]]);
@@ -158,7 +158,7 @@ test('MCP server: OAuth like claude.ai, then read-only Moodle tools', async () =
     assert.ok(dl.deadlines[0].status === 'overdue');
     assert.ok(parse(await call('moodle_announcements', { limit: 3 })).announcements.length === 3);
     assert.ok(parse(await call('moodle_grades')).courses.length >= 2);
-    assert.ok(parse(await call('moodle_search', { query: 'corrige td2' })).total >= 1);
+    assert.ok(parse(await call('moodle_search', { query: 'tutorial2 solutions' })).total >= 1);
     assert.ok(parse(await call('moodle_list_courses')).courses.length === 6);
 
     // The Moodle token must never reach the assistant

@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Construit la web-app téléphone dans dist-web/ (publiée ensuite par GitHub Pages).
- * Elle réutilise exactement la même interface et la même logique que l'application de bureau.
+ * Builds the phone web app in dist-web/ (then published by GitHub Pages).
+ * It uses exactly the same interface and the same logic as the desktop application.
  *   node scripts/build-web.js
  */
 const fs = require('fs');
@@ -11,11 +11,11 @@ const root = path.join(__dirname, '..');
 const out = path.join(root, 'dist-web');
 const build = Date.now().toString(36);
 const { version } = require(path.join(root, 'package.json'));
-// NATIVE=1 : version embarquée dans l'appli Android (Capacitor injecte ses propres scripts,
-// incompatibles avec la politique de sécurité stricte de la version web).
+// NATIVE=1: version embedded in the Android app (Capacitor injects its own scripts,
+// which don't work with the strict security policy of the web version).
 const NATIVE = !!process.env.NATIVE;
-// Web-app : chaque fichier est demandé avec le numéro de sa version (« app.js?v=… »). Après une mise à jour, une page ne peut
-// donc pas mélanger anciens et nouveaux fichiers (réseau lent, cache du navigateur), ce qui la laisserait blanche.
+// Web app: each file is requested with its version number ("app.js?v=…"). After an update, a page therefore
+// cannot mix old and new files (slow network, browser cache), which would leave it blank.
 const V = NATIVE || process.env.EXTENSION ? '' : `?v=${build}`;
 
 fs.rmSync(out, { recursive: true, force: true });
@@ -25,10 +25,10 @@ fs.mkdirSync(path.join(out, 'shared'), { recursive: true });
 const copy = (from, to) => fs.copyFileSync(path.join(root, from), path.join(out, to));
 const write = (to, text) => fs.writeFileSync(path.join(out, to), text);
 const read = (from) => fs.readFileSync(path.join(root, from), 'utf8');
-/** Module : ses imports portent le même numéro que la page (sinon le navigateur chargerait deux fois le même fichier). */
+/** Module: its imports carry the same number as the page (otherwise the browser would load the same file twice). */
 const copyModule = (from, to) => write(to, read(from).replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js').replace(/ from '(\.\/[^'?]+)'/g, ` from '$1${V}'`));
 
-// Modules partagés avec l'ordinateur, isolés dans une fonction pour ne pas polluer la page
+// Modules shared with the computer, wrapped in a function to keep the page clean
 for (const f of ['moodle-client', 'sync', 'demo']) {
   write(`shared/${f}.js`, `(function () {\n${read(`src/main/${f}.js`)}\n})();\n`);
 }
@@ -68,9 +68,9 @@ ${['shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-co
 `);
 write('.nojekyll', '');
 
-// Tâche d'arrière-plan Android : moteur JS minimal (pas d'URLSearchParams) → petit remplaçant + logique partagée
+// Android background task: minimal JS engine (no URLSearchParams) → small replacement + shared logic
 if (NATIVE) {
   fs.mkdirSync(path.join(out, 'runners'), { recursive: true });
   write('runners/background.js', require('./runner-bundle').bundleRunner(root));
 }
-console.log('Web-app construite dans', path.relative(root, out));
+console.log('Web app built in', path.relative(root, out));

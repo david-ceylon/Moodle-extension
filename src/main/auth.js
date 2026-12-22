@@ -1,29 +1,29 @@
 'use strict';
 /**
- * Connexion SSO + double authentification.
+ * SSO sign-in + two-factor authentication.
  *
- * Principe (identique à l'application mobile Moodle officielle) :
- *  1. On ouvre, DANS l'application, une fenêtre sur  <site>/admin/tool/mobile/launch.php
- *  2. Moodle redirige vers la vraie page de connexion (CAS, Shibboleth, Microsoft, Google…),
- *     l'utilisateur tape son mot de passe et valide la double authentification (code, appli, SMS…)
- *     directement dans cette fenêtre.
- *  3. Une fois connecté, Moodle redirige vers  moodlemobile://token=<base64>
- *     On intercepte cette adresse, on décode le jeton et on ferme la fenêtre.
+ * How it works (same as the official Moodle mobile app):
+ *  1. A window is opened, INSIDE the application, on  <site>/admin/tool/mobile/launch.php
+ *  2. Moodle redirects to the real sign-in page (CAS, Shibboleth, Microsoft, Google…),
+ *     the user types their password and completes two-factor authentication (code, app, SMS…)
+ *     directly in that window.
+ *  3. Once signed in, Moodle redirects to  moodlemobile://token=<base64>
+ *     That address is caught, the token is decoded and the window is closed.
  *
- * Les cookies du fournisseur d'identité sont conservés (partition persistante), donc si
- * votre établissement propose « se souvenir de cet appareil », la 2FA ne sera pas redemandée à chaque fois.
+ * The identity provider's cookies are kept (persistent partition), so if the school
+ * offers "remember this device", 2FA won't be asked for every time.
  */
 const crypto = require('crypto');
 const { BrowserWindow, session } = require('electron');
 
 const PARTITION = 'persist:moodle';
 const URL_SCHEME = 'moodlemobile';
-// Vrai si la page affichée est une erreur de Moodle (repérée par sa structure ou, à défaut, par son texte)
+// True if the page shown is a Moodle error (spotted by its structure or, failing that, by its English or French text)
 const LAUNCH_ERROR = `(() => !document.getElementById('launchapp') && (!!document.querySelector('[data-rel="fatalerror"], .errorbox, .errorcode')
   || /pluginnotenabledorconfigured|enablewsdescription|n'est pas activ|not enabled/i.test(document.body ? document.body.innerText.slice(0, 2000) : '')))()`;
 
 function decodeTokenUrl(url) {
-  // moodlemobile://token=BASE64  (parfois avec un "/" final ou un fragment)
+  // moodlemobile://token=BASE64  (sometimes with a final "/" or a fragment)
   const m = String(url).match(/token=([A-Za-z0-9+/=_-]+)/);
   if (!m) return null;
   const decoded = Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
@@ -37,8 +37,8 @@ function moodleSession() {
 }
 
 /**
- * Oublie la session Moodle en cours, pour repartir d'une vraie connexion (Moodle l'exige pour délivrer le jeton).
- * On ne touche à rien d'autre : ni aux cookies de l'établissement, ni à ceux qui évitent de refaire la 2FA.
+ * Forgets the current Moodle session, to start from a real sign-in (Moodle requires it to give the token).
+ * Nothing else is touched: neither the school's cookies, nor those that avoid going through 2FA again.
  */
 async function clearMoodleSession(siteUrl) {
   const ses = moodleSession();
@@ -52,10 +52,10 @@ async function clearMoodleSession(siteUrl) {
 }
 
 /**
- * Ouvre la fenêtre de connexion et résout avec { token, privateToken } quand l'utilisateur est connecté.
+ * Opens the sign-in window and resolves with { token, privateToken } once the user is signed in.
  * @param {object} opts
  * @param {string} opts.siteUrl
- * @param {string} [opts.launchUrl]  URL de lancement renvoyée par la config publique
+ * @param {string} [opts.launchUrl]  launch URL returned by the public configuration
  * @param {BrowserWindow} [opts.parent]
  */
 async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
@@ -76,7 +76,7 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
       parent,
       modal: !!parent,
       show: false,
-      title: 'Connexion à Moodle',
+      title: 'Sign in to Moodle',
       autoHideMenuBar: true,
       backgroundColor: '#ffffff',
       webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -85,7 +85,7 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
     const finish = (err, result) => {
       if (done) return;
       done = true;
-      try { ses.protocol.unhandle(URL_SCHEME); } catch { /* déjà retiré */ }
+      try { ses.protocol.unhandle(URL_SCHEME); } catch { /* already removed */ }
       if (!win.isDestroyed()) win.close();
       if (err) reject(err);
       else resolve(result);
@@ -96,7 +96,7 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
       if (event && event.preventDefault) event.preventDefault();
       const decoded = decodeTokenUrl(target);
       if (!decoded) {
-        finish(new Error('[invalidToken] Jeton de connexion invalide reçu de Moodle.'));
+        finish(new Error('[invalidToken] Invalid sign-in token received from Moodle.'));
       } else {
         const expected = crypto.createHash('md5').update(siteUrl + passport).digest('hex');
         decoded.signatureValid = decoded.signature === expected;
@@ -105,15 +105,15 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
       return true;
     };
 
-    // Filet de sécurité : si Chromium essaie vraiment d'ouvrir moodlemobile://, on capte la requête.
+    // Safety net: if Chromium really tries to open moodlemobile://, the request is caught.
     try {
       ses.protocol.handle(URL_SCHEME, (request) => {
         tryCapture(null, request.url);
-        return new Response('<html><body>Connexion réussie, vous pouvez fermer cette fenêtre.</body></html>', {
+        return new Response('<html><body>Signed in. You can close this window.</body></html>', {
           headers: { 'content-type': 'text/html; charset=utf-8' },
         });
       });
-    } catch { /* déjà enregistré */ }
+    } catch { /* already registered */ }
 
     const wc = win.webContents;
     wc.on('will-redirect', (e, target) => tryCapture(e, target));
@@ -122,20 +122,20 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
     wc.on('did-fail-load', (_e, _code, _desc, validatedURL) => tryCapture(null, validatedURL));
     wc.setWindowOpenHandler(({ url: target }) => {
       if (tryCapture(null, target)) return { action: 'deny' };
-      // Certains SSO ouvrent une popup (ex. Microsoft) : on l'autorise dans la même session.
+      // Some SSO open a popup (e.g. Microsoft): it is allowed, in the same session.
       return { action: 'allow', overrideBrowserWindowOptions: { parent: win, autoHideMenuBar: true, webPreferences: { partition: PARTITION } } };
     });
 
-    // Page d'erreur de launch.php (application mobile non autorisée) : message clair, quelle que soit la langue du site.
+    // Error page of launch.php (mobile app not allowed): clear message, whatever the language of the site.
     wc.on('did-finish-load', async () => {
       try {
         if (!wc.getURL().includes('/admin/tool/mobile/launch.php')) return;
         const error = await wc.executeJavaScript(LAUNCH_ERROR);
-        if (error) finish(new Error('[wsDisabled] Ce Moodle n\'autorise pas la connexion par l\'application mobile (services web désactivés).'));
-      } catch { /* page en cours de navigation */ }
+        if (error) finish(new Error('[wsDisabled] This Moodle does not allow signing in through the mobile app (web services disabled).'));
+      } catch { /* page still loading */ }
     });
 
-    win.on('closed', () => finish(new Error('[cancelled] Connexion annulée.')));
+    win.on('closed', () => finish(new Error('[cancelled] Sign-in cancelled.')));
     win.once('ready-to-show', () => win.show());
     win.loadURL(url.toString()).catch((e) => {
       if (!done && !String(e.message).includes('ERR_ABORTED') && !String(e.message).includes('ERR_UNKNOWN_URL_SCHEME')) {
@@ -146,8 +146,8 @@ async function loginWithBrowser({ siteUrl, launchUrl, parent }) {
 }
 
 /**
- * Ouvre une page Moodle (activité, cours…) dans une fenêtre de l'app, avec la session connectée.
- * Les liens vers d'autres sites s'ouvrent dans le navigateur habituel (`openExternal`).
+ * Opens a Moodle page (activity, course…) in a window of the app, with the signed-in session.
+ * Links to other sites open in the usual browser (`openExternal`).
  */
 function openMoodlePage(url, openExternal) {
   const prefs = { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true };
@@ -162,7 +162,7 @@ function openMoodlePage(url, openExternal) {
       return { action: 'deny' };
     });
     wc.on('did-create-window', (child) => setup(child.webContents));
-    // Retour / avancer : boutons de la souris et Alt + flèches (la fenêtre n'a pas de barre de navigation)
+    // Back / forward: mouse buttons and Alt + arrows (the window has no navigation bar)
     const back = () => { if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); };
     const forward = () => { if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); };
     wc.on('before-input-event', (e, input) => {
@@ -175,7 +175,7 @@ function openMoodlePage(url, openExternal) {
     if (owner) owner.on('app-command', (_e, cmd) => { if (cmd === 'browser-backward') back(); if (cmd === 'browser-forward') forward(); });
   };
   setup(win.webContents);
-  win.loadURL(url).catch(() => { /* la fenêtre affiche elle-même l'erreur de chargement */ });
+  win.loadURL(url).catch(() => { /* the window shows the loading error itself */ });
   return win;
 }
 

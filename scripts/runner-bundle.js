@@ -1,5 +1,5 @@
 'use strict';
-// Assemble le fichier de la tâche d'arrière-plan Android : remplaçants + logique partagée + tâche.
+// Assembles the file of the Android background task: replacements + shared logic + task.
 const fs = require('fs');
 const path = require('path');
 
