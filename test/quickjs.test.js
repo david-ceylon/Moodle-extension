@@ -1,8 +1,8 @@
 'use strict';
 /**
- * La tâche d'arrière-plan Android exécutée dans le VRAI moteur QuickJS (version WebAssembly),
- * le même moteur que le plugin Capacitor Background Runner : pas d'URL, d'URLSearchParams ni d'Intl.
- * Les API natives (CapacitorKV, CapacitorNotifications, CapacitorDevice, fetch) sont fournies par le test.
+ * The Android background task run in the REAL QuickJS engine (WebAssembly version),
+ * the same engine as the Capacitor Background Runner plugin: no URL, URLSearchParams or Intl.
+ * The native APIs (CapacitorKV, CapacitorNotifications, CapacitorDevice, fetch) are provided by the test.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -86,14 +86,14 @@ async function makeQuickJSRunner() {
       if (v !== undefined) return JSON.parse(v);
       if (pending.size) await Promise.race(pending); else await new Promise((res) => setImmediate(res));
     }
-    throw new Error('la tâche ne s’est jamais terminée (resolve jamais appelé)');
+    throw new Error('the task never finished (resolve never called)');
   }
   return { vm, kv, notifications, dispatch, handlers, hasGlobal };
 }
 
-test('QuickJS : la tâche d’arrière-plan se charge dans le vrai moteur (sans URL / Intl)', async () => {
+test('QuickJS: the background task loads in the real engine (without URL / Intl)', async () => {
   const r = await makeQuickJSRunner();
-  assert.strictEqual(r.hasGlobal('URL'), false, 'QuickJS ne doit pas fournir URL (comme Android)');
+  assert.strictEqual(r.hasGlobal('URL'), false, 'QuickJS must not provide URL (like Android)');
   assert.strictEqual(r.hasGlobal('Intl'), false);
   assert.deepStrictEqual(r.handlers().sort(), ['checkMoodle', 'logout', 'settings', 'syncState', 'test']);
   assert.deepStrictEqual(await r.dispatch('test'), { sent: true });
@@ -102,7 +102,7 @@ test('QuickJS : la tâche d’arrière-plan se charge dans le vrai moteur (sans 
   r.vm.dispose();
 });
 
-test('QuickJS : scénario complet contre le faux Moodle (rappel, nouveauté, hébreu)', async () => {
+test('QuickJS: complete scenario against the fake Moodle (reminder, news, Hebrew)', async () => {
   const server = await mock.start();
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -123,6 +123,20 @@ test('QuickJS : scénario complet contre le faux Moodle (rappel, nouveauté, hé
     const out = await r.dispatch('checkMoodle');
     assert.strictEqual(out.newItems, 1, JSON.stringify(out));
     assert.match(r.notifications[1].title, /חדש|חדשה/);
+    assert.strictEqual(r.notifications[1].channelName, 'קבצים ופעילויות');
+
+    // Quiet hours and daily summary: date calculations and waiting news in the real engine
+    const d = new Date();
+    const now = d.getHours() * 60 + d.getMinutes();
+    const later = (now + 60) % 1440;
+    await r.dispatch('settings', { settings: { digest: { on: true, at: later }, quietHours: { on: true, from: (now + 1430) % 1440, to: later } } });
+    await fetch(origin + '/__publish');
+    assert.strictEqual((await r.dispatch('checkMoodle')).newItems, 1);
+    assert.strictEqual(r.notifications.length, 2, 'waits');
+    await r.dispatch('settings', { settings: { digest: { on: false }, quietHours: { on: false } } });
+    await r.dispatch('checkMoodle');
+    assert.strictEqual(r.notifications.length, 3);
+    assert.strictEqual(JSON.parse(r.notifications[2].actionTypeId).view, 'course');
     r.vm.dispose();
   } finally {
     server.close();

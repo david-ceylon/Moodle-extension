@@ -1,17 +1,18 @@
 'use strict';
-// Non-régression : pannes passagères, fausses nouveautés, textes HTML, jetons, rappels…
-// Toutes les données sont inventées.
+// Regression tests: temporary failures, false news, HTML texts, tokens, reminders…
+// All the data is invented.
 const test = require('node:test');
 const assert = require('node:assert');
 const { MoodleClient, MoodleError, normalizeSiteUrl, findSite, stripToken, isAuthError, isTransientError } = require('../src/main/moodle-client');
 const S = require('../src/main/sync');
+const N = require('../src/main/notify');
 
 const HOUR = 3600;
 const DAY = 86400;
-const NOW = 1_800_000_000; // date fixe : les tests ne dépendent pas de l'heure
+const NOW = 1_800_000_000; // fixed date: the tests don't depend on the time of day
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-/** Petit Moodle inventé, entièrement modifiable pendant le test. */
+/** Small invented Moodle, entirely modifiable during the test. */
 function fakeMoodle() {
   const m = {
     user: { userid: 7, sitename: 'Moodle &amp; Cie', siteurl: 'https://m.test', fullname: 'Dana L&eacute;vy', firstname: 'Dana', userpictureurl: 'https://m.test/pluginfile.php/5/user/icon/boost/f1' },
@@ -23,10 +24,10 @@ function fakeMoodle() {
     forums: [{ id: 10, course: 1, type: 'news' }, { id: 11, course: 1, type: 'general' }, { id: 20, course: 2, type: 'news' }],
     discussions: { 10: [], 20: [] },
     grades: { 1: [], 2: [] },
-    assignments: {}, // énoncés des devoirs, par cours
+    assignments: {}, // attached files of assignments, by course
     events: [],
     notifications: [],
-    fail: () => null, // (fonction, arguments) => code d'erreur, ou null
+    fail: () => null, // (function, arguments) => error code, or null
     calls: [],
   };
   for (const c of [1, 2]) m.contents[c] = [{ id: c * 100, section: 1, name: 'S&eacute;ance 1', modules: Array.from({ length: 5 }, (_, i) => resource(c * 1000 + i, `Cours ${i}`, NOW - 40 * DAY)) }];
@@ -42,7 +43,7 @@ function fakeMoodle() {
     message_popup_get_popup_notifications: (a) => ({ notifications: m.notifications.slice(0, a.limit) }),
   };
   m.client = {
-    token: 'JETON',
+    token: 'TOKEN',
     retryDelay: 0,
     async call(fn, args) {
       m.calls.push(args && args.courseid ? `${fn}:${args.courseid}` : fn);
@@ -59,7 +60,7 @@ function file(name, time, extra = {}) {
 function resource(id, name, time, extra = {}) {
   return { id, name, modname: 'resource', url: `https://m.test/mod/resource/view.php?id=${id}`, contents: [file(`${name}.pdf`, time)], ...extra };
 }
-/** Une synchronisation complète, comme le fait chaque version de l'appli. `keepData: false` = tâche de fond Android. */
+/** A complete sync, as each version of the app does it. `keepData: false` = Android background task. */
 async function sync(m, store, now, { keepData = true, dormantMaxAge = 0 } = {}) {
   const data = await S.fetchEverything(m.client, { now, prev: keepData ? store.data : null, snapshot: store.snapshot, dormantMaxAge });
   const r = S.applySync(data, keepData ? store : { ...store, data: undefined }, now);
@@ -69,11 +70,11 @@ async function sync(m, store, now, { keepData = true, dormantMaxAge = 0 } = {}) 
 const titles = (r) => r.newItems.map((i) => `${i.type}:${i.title}`).sort();
 
 // ---------------------------------------------------------------------------
-// Pannes passagères
+// Temporary failures
 // ---------------------------------------------------------------------------
 
 for (const keepData of [true, false]) {
-  test(`panne passagère d'un cours : rien ne disparaît et aucune fausse nouveauté ensuite (${keepData ? 'appli' : 'tâche de fond'})`, async () => {
+  test(`temporary failure of a course: nothing disappears and no false news afterwards (${keepData ? 'app' : 'background task'})`, async () => {
     const m = fakeMoodle();
     const store = {};
     await sync(m, store, NOW, { keepData });
@@ -81,7 +82,7 @@ for (const keepData of [true, false]) {
     const during = await sync(m, store, NOW + HOUR, { keepData });
     assert.deepStrictEqual(titles(during), []);
     assert.deepStrictEqual(during.data.failed, ['contents:1']);
-    if (keepData) assert.strictEqual(during.data.courses[0].sections[0].modules.length, 5, 'le cours garde son contenu');
+    if (keepData) assert.strictEqual(during.data.courses[0].sections[0].modules.length, 5, 'the course keeps its contents');
     m.fail = () => null;
     m.contents[1][0].modules.push(resource(1500, 'Vraie nouveauté', NOW + HOUR));
     const after = await sync(m, store, NOW + 2 * HOUR, { keepData });
@@ -90,7 +91,7 @@ for (const keepData of [true, false]) {
   });
 }
 
-test('panne passagère : un second essai suffit (rien n\'est signalé)', async () => {
+test('temporary failure: a second try is enough (nothing is reported)', async () => {
   const m = fakeMoodle();
   let left = 1;
   m.fail = (fn) => (fn === 'core_course_get_contents' && left-- > 0 ? 'network' : null);
@@ -99,7 +100,7 @@ test('panne passagère : un second essai suffit (rien n\'est signalé)', async (
   assert.ok(r.data.courses.every((c) => c.sections[0].modules.length === 5));
 });
 
-test('panne des annonces, notes, échéances et notifications : on garde l\'affichage précédent', async () => {
+test('failure of announcements, grades, deadlines and notifications: what was shown is kept', async () => {
   const m = fakeMoodle();
   m.discussions[10] = [{ id: 501, discussion: 501, subject: 'Partiel', message: '<p>Lundi</p>', created: NOW - DAY, userfullname: 'Prof' }];
   m.grades[1] = [{ id: 1, itemname: 'TP', itemtype: 'mod', graderaw: 15, gradeformatted: '15,00', grademax: 20, gradedategraded: NOW - DAY }];
@@ -119,15 +120,15 @@ test('panne des annonces, notes, échéances et notifications : on garde l\'affi
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
 });
 
-test('Moodle complètement en panne : la synchro échoue et rien n\'est enregistré', async () => {
+test('Moodle completely down: the sync fails and nothing is saved', async () => {
   const m = fakeMoodle();
   m.courses = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, fullname: `Cours ${i}`, shortname: `C${i}` }));
   m.fail = (fn) => (fn === 'core_course_get_contents' ? 'http' : null);
   await assert.rejects(() => sync(m, {}, NOW), (e) => e.code === 'http');
-  assert.ok(m.calls.length < 40, `on n'insiste pas (${m.calls.length} appels)`);
+  assert.ok(m.calls.length < 40, `no insisting (${m.calls.length} calls)`);
 });
 
-test('« accessexception » sur une fonction n\'est pas une session expirée', async () => {
+test('"accessexception" on a function isn’t an expired session', async () => {
   const m = fakeMoodle();
   m.fail = (fn) => (fn.startsWith('gradereport') ? 'accessexception' : null);
   const r = await sync(m, {}, NOW);
@@ -141,7 +142,7 @@ test('« accessexception » sur une fonction n\'est pas une session expirée', a
   await assert.rejects(() => sync(m, {}, NOW), isAuthError);
 });
 
-test('notes refusées puis autorisées : seules les notes récentes sont annoncées', async () => {
+test('grades refused then allowed: only recent grades are announced', async () => {
   const m = fakeMoodle();
   m.grades[1] = [
     { id: 1, itemname: 'Vieille note', itemtype: 'manual', graderaw: 1, gradeformatted: '10', grademax: 20, gradedategraded: NOW - 90 * DAY },
@@ -155,10 +156,10 @@ test('notes refusées puis autorisées : seules les notes récentes sont annonc�
 });
 
 // ---------------------------------------------------------------------------
-// Fausses nouveautés / nouveautés manquées
+// False news / missed news
 // ---------------------------------------------------------------------------
 
-test('nouveau cours en cours de semestre : seul son contenu récent est annoncé', async () => {
+test('new course in the middle of the semester: only its recent content is announced', async () => {
   const m = fakeMoodle();
   const store = {};
   await sync(m, store, NOW);
@@ -169,7 +170,7 @@ test('nouveau cours en cours de semestre : seul son contenu récent est annoncé
   assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), ['announcement:Récente', 'new_module:Récent']);
 });
 
-test('activité verrouillée : annoncée le jour où elle s\'ouvre, avec ses fichiers', async () => {
+test('locked activity: announced on the day it opens, with its files', async () => {
   const m = fakeMoodle();
   const locked = { ...resource(1600, 'Corrigé', NOW - 30 * DAY), uservisible: false, availabilityinfo: 'Disponible &agrave; partir du <b>3 mai</b>', contents: undefined };
   m.contents[1][0].modules.push(locked);
@@ -184,9 +185,9 @@ test('activité verrouillée : annoncée le jour où elle s\'ouvre, avec ses fic
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
 });
 
-// Le carnet de notes est souvent fermé aux étudiants : la vérification n'est alors jamais « complète »
+// The gradebook is often closed to students: the check is then never "complete"
 for (const gradesRefused of [false, true]) {
-  test(`activité cachée puis republiée par l'enseignant${gradesRefused ? ' (notes refusées)' : ''}`, async () => {
+  test(`activity hidden then published again by the teacher${gradesRefused ? ' (grades refused)' : ''}`, async () => {
     const m = fakeMoodle();
     if (gradesRefused) m.fail = (fn) => (fn.startsWith('gradereport') ? 'nopermissions' : null);
     const store = {};
@@ -196,7 +197,7 @@ for (const gradesRefused of [false, true]) {
     list.push(folder);
     assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), ['new_module:TD']);
 
-    // Simple retouche : toute la section disparaît une heure, puis revient avec un fichier de plus
+    // Simple touch-up: the whole section disappears for an hour, then comes back with one more file
     m.contents[1][0].modules = [];
     assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
     m.contents[1][0].modules = list;
@@ -205,7 +206,7 @@ for (const gradesRefused of [false, true]) {
     assert.deepStrictEqual(titles(r), ['new_files:TD']);
     assert.deepStrictEqual(r.newItems[0].files.map((f) => f.name), ['td2.pdf']);
 
-    // Publiée trop tôt, cachée, puis republiée une semaine après : c'est de nouveau une nouveauté
+    // Published too early, hidden, then published again a week later: it is news again
     folder.uservisible = false;
     assert.deepStrictEqual(titles(await sync(m, store, NOW + 4 * HOUR)), []);
     assert.deepStrictEqual(titles(await sync(m, store, NOW + 5 * DAY)), []);
@@ -217,7 +218,7 @@ for (const gradesRefused of [false, true]) {
   });
 }
 
-test('cours, forum ou note qui disparaît puis revient : seul ce qui a changé entre-temps est annoncé', async () => {
+test('course, forum or grade that disappears then comes back: only what changed in between is announced', async () => {
   const m = fakeMoodle();
   m.discussions[10] = [{ discussion: 1, subject: 'Ancienne', message: '', created: NOW - 50 * DAY }];
   m.grades[1] = [{ id: 1, itemname: 'TP', itemtype: 'mod', graderaw: 15, gradeformatted: '15', grademax: 20, gradedategraded: NOW - 50 * DAY }];
@@ -229,7 +230,7 @@ test('cours, forum ou note qui disparaît puis revient : seul ce qui a changé e
   m.contents[1][0].modules.push(resource(1800, 'Publié pendant l’absence', NOW + 5 * DAY));
   m.courses = courses;
   m.fail = (fn, a) => (fn === 'core_course_get_contents' && a.courseid === 1 ? 'network' : null);
-  assert.deepStrictEqual(titles(await sync(m, store, NOW + 60 * DAY)), [], 'le cours revient, mais son contenu n’a pas pu être lu');
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 60 * DAY)), [], 'the course is back, but its content couldn’t be read');
   m.fail = () => null;
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 63 * DAY)), ['new_module:Publié pendant l’absence']);
 
@@ -244,25 +245,25 @@ test('cours, forum ou note qui disparaît puis revient : seul ce qui a changé e
   grades[1][0] = { ...grades[1][0], gradeformatted: '15', gradedategraded: NOW + 92 * DAY };
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 92 * DAY)), ['grade:TP']);
   grades[1][0] = { ...grades[1][0], gradeformatted: '17', gradedategraded: NOW + 93 * DAY };
-  assert.deepStrictEqual(titles(await sync(m, store, NOW + 93 * DAY)), ['grade:TP'], 'corrigée, puis remise à sa première valeur');
+  assert.deepStrictEqual(titles(await sync(m, store, NOW + 93 * DAY)), ['grade:TP'], 'corrected, then set back to its first value');
 });
 
-test('mise à jour de l\'appli : l\'ancien instantané ne déclenche aucune avalanche', async () => {
+test('app update: the old snapshot doesn’t trigger an avalanche', async () => {
   const m = fakeMoodle();
   m.grades[1] = [{ id: 1, itemname: 'TP', itemtype: 'mod', graderaw: 92, gradeformatted: '<i class="icon fa fa-check" title="Réussi"></i>92', grademax: 100, gradedategraded: NOW - 90 * DAY }];
   m.notifications = [{ id: 5, subject: 'Réponse dans le forum', smallmessage: '…', timecreated: NOW - 5 * DAY, component: 'mod_forum', contexturl: 'https://m.test/mod/forum/discuss.php?d=77#p1' }];
-  // Instantané tel que l'enregistrait la version 1.0
+  // Snapshot as version 1.0 saved it
   const legacy = { 'g:1:1': '<i class="icon fa fa-check" title="Réussi"></i>92' };
   for (const c of [1, 2]) for (const mod of m.contents[c][0].modules) { legacy[`m:${mod.id}`] = 1; legacy[`f:${mod.id}:/${mod.name}.pdf`] = NOW - 40 * DAY; }
-  const store = { snapshot: legacy, lastSync: NOW - HOUR, feed: [{ id: 'm:1000', type: 'new_module', title: 'R&amp;D', time: 1, files: [{ name: 'a.pdf', url: 'https://m.test/webservice/pluginfile.php/1/a.pdf?forcedownload=1&token=JETON' }] }] };
+  const store = { snapshot: legacy, lastSync: NOW - HOUR, feed: [{ id: 'm:1000', type: 'new_module', title: 'R&amp;D', time: 1, files: [{ name: 'a.pdf', url: 'https://m.test/webservice/pluginfile.php/1/a.pdf?forcedownload=1&token=TOKEN' }] }] };
   const r = await sync(m, store, NOW);
   assert.deepStrictEqual(titles(r), []);
   assert.strictEqual(store.feed[0].title, 'R&D');
-  assert.ok(!JSON.stringify(store).includes('JETON'), 'le jeton est retiré des anciens éléments');
+  assert.ok(!JSON.stringify(store).includes('TOKEN'), 'the token is removed from old items');
   assert.strictEqual(store.snapshot.v, 2);
 });
 
-test('même nouveauté vue par la page et par la tâche de fond : un seul élément', async () => {
+test('same news seen by the page and by the background task: a single item', async () => {
   const m = fakeMoodle();
   const store = {};
   await sync(m, store, NOW);
@@ -276,7 +277,7 @@ test('même nouveauté vue par la page et par la tâche de fond : un seul élém
   assert.strictEqual(S.mergeFeed(a.feed, b.newItems).length, a.feed.length);
 });
 
-test('annonce supprimée : une ancienne annonce qui remonte dans la liste n\'est pas nouvelle', async () => {
+test('deleted announcement: an old announcement that moves up in the list isn’t new', async () => {
   const m = fakeMoodle();
   m.discussions[10] = Array.from({ length: 20 }, (_, i) => ({ discussion: 100 - i, subject: `Annonce ${100 - i}`, message: 'x', created: NOW - (i + 1) * DAY }));
   const store = {};
@@ -288,7 +289,7 @@ test('annonce supprimée : une ancienne annonce qui remonte dans la liste n\'est
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['announcement:Vraie']);
 });
 
-test('notifications de forum : pas de doublon avec les annonces, réponses aux autres forums conservées', async () => {
+test('forum notifications: no duplicates with announcements, replies in other forums kept', async () => {
   const m = fakeMoodle();
   m.discussions[10] = [{ discussion: 501, subject: 'Partiel', message: 'x', created: NOW - DAY }];
   m.notifications = [
@@ -297,13 +298,13 @@ test('notifications de forum : pas de doublon avec les annonces, réponses aux a
   ];
   const store = {};
   assert.deepStrictEqual(titles(await sync(m, store, NOW)), ['announcement:Partiel', 'notification:Réponse à votre question']);
-  // L'annonce sort de la liste : sa notification ne doit pas réapparaître
+  // The announcement leaves the list: its notification must not reappear
   m.discussions[10] = [];
   assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), []);
 });
 
-test('autre compte sur le même Moodle : on repart de zéro', async () => {
+test('another account on the same Moodle: start from scratch', async () => {
   const m = fakeMoodle();
   const store = {};
   await sync(m, store, NOW);
@@ -317,29 +318,29 @@ test('autre compte sur le même Moodle : on repart de zéro', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Vieux cours : vérifiés moins souvent
+// Old courses: checked less often
 // ---------------------------------------------------------------------------
 
 for (const keepData of [true, false]) {
-  test(`cours terminés depuis longtemps : vérifiés une fois par jour, sans rien perdre (${keepData ? 'appli' : 'tâche de fond'})`, async () => {
+  test(`courses that ended long ago: checked once a day, without losing anything (${keepData ? 'app' : 'background task'})`, async () => {
     const m = fakeMoodle();
     m.courses[1] = { ...m.courses[1], startdate: NOW - 700 * DAY, enddate: NOW - 500 * DAY, lastaccess: NOW - 400 * DAY };
     m.contents[2][0].modules.forEach((x) => { x.contents[0].timemodified = NOW - 600 * DAY; });
     m.notifications = [{ id: 1, subject: 'Vieille annonce', smallmessage: 'x', timecreated: NOW - 550 * DAY, component: 'mod_forum', contexturl: 'https://m.test/mod/forum/discuss.php?d=601' }];
     m.discussions[20] = [{ discussion: 601, subject: 'Fin du cours', message: 'x', created: NOW - 550 * DAY }];
     const store = {};
-    await sync(m, store, NOW); // première synchro : dans l'appli
+    await sync(m, store, NOW); // first sync: in the app
     const quick = { keepData, dormantMaxAge: DAY };
     m.calls.length = 0;
     m.contents[2][0].modules.push(resource(2900, 'Ajout tardif', NOW));
     const soon = await sync(m, store, NOW + HOUR, quick);
     assert.ok(m.calls.includes('core_course_get_contents:1'));
-    assert.ok(!m.calls.includes('core_course_get_contents:2'), 'le vieux cours n\'est pas revérifié');
+    assert.ok(!m.calls.includes('core_course_get_contents:2'), 'the old course isn’t checked again');
     assert.deepStrictEqual(titles(soon), []);
     if (keepData) assert.strictEqual(soon.data.courses[1].sections[0].modules.length, 5);
     const later = await sync(m, store, NOW + 25 * HOUR, quick);
     assert.deepStrictEqual(titles(later), ['new_module:Ajout tardif']);
-    // Il vient de bouger : il est de nouveau suivi à chaque fois
+    // It has just changed: it is checked every time again
     m.calls.length = 0;
     await sync(m, store, NOW + 26 * HOUR, quick);
     assert.ok(m.calls.includes('core_course_get_contents:2'));
@@ -347,7 +348,7 @@ for (const keepData of [true, false]) {
 }
 
 // ---------------------------------------------------------------------------
-// Textes
+// Texts
 // ---------------------------------------------------------------------------
 
 test('textes HTML → texte lisible', () => {
@@ -357,7 +358,7 @@ test('textes HTML → texte lisible', () => {
   assert.strictEqual(x('<p>À lire :</p><ul>\n<li>Un</li>\n<li><p>Deux</p></li></ul>'), 'À lire :\n\n• Un\n• Deux');
   assert.strictEqual(x('<table>\n<tr>\n<td><p>Groupe</p></td>\n<td>Salle</td></tr><tr><td>A</td><td>12</td></tr></table>'), 'Groupe | Salle\nA | 12');
   assert.strictEqual(x('R&amp;D &#8211; &#x5D0; &eacute;t&eacute; &alpha; A&B'), 'R&D – א été α A&B');
-  assert.strictEqual(x('&amp;lt;b&amp;gt;'), '&lt;b&gt;', 'un seul décodage');
+  assert.strictEqual(x('&amp;lt;b&amp;gt;'), '&lt;b&gt;', 'decoded only once');
   assert.strictEqual(x('Texte simple\r\nsur deux lignes\n\n\n\nfin'), 'Texte simple\nsur deux lignes\n\nfin');
   assert.strictEqual(x('si x < y et y > z'), 'si x < y et y > z');
   assert.strictEqual(x('<style>p{}</style><p>Vu</p><script>alert(1)</script><!-- non -->'), 'Vu');
@@ -365,10 +366,10 @@ test('textes HTML → texte lisible', () => {
   const start = Date.now();
   x(' '.repeat(200000) + 'x');
   x('<div>'.repeat(20000));
-  assert.ok(Date.now() - start < 1500, 'pas de lenteur sur un texte bizarre');
+  assert.ok(Date.now() - start < 1500, 'not slow on an odd text');
 });
 
-test('noms, notes et annonces nettoyés, liens et images conservés', async () => {
+test('names, grades and announcements cleaned, links and pictures kept', async () => {
   const m = fakeMoodle();
   m.grades[1] = [
     { id: 1, itemname: 'Quiz &quot;1&quot;', itemtype: 'mod', graderaw: 71, gradeformatted: '<i class="icon fa fa-check text-success" title="Réussi" role="img" aria-label="Réussi"></i>71', grademax: 100, percentageformatted: '71.00 %', gradedategraded: NOW - DAY, feedback: '<p>Bien</p><p>a &lt; b</p>' },
@@ -377,8 +378,8 @@ test('noms, notes et annonces nettoyés, liens et images conservés', async () =
   ];
   m.discussions[10] = [{
     discussion: 501, subject: 'Zoom &amp; salle', userfullname: 'Pr. O&#039;Neil', created: NOW - 3 * DAY, timestart: NOW - DAY,
-    message: '<p><a href="https://zoom.test/j/1?a=1&amp;b=2">Rejoindre</a></p><p><img src="https://m.test/webservice/pluginfile.php/3/mod_forum/post/1/affiche%20A.png?token=JETON" alt=""></p>',
-    attachments: [{ filename: 'plan.pdf', fileurl: 'https://m.test/webservice/pluginfile.php/3/mod_forum/attachment/1/plan.pdf?token=JETON', filesize: 5, mimetype: 'application/pdf' }],
+    message: '<p><a href="https://zoom.test/j/1?a=1&amp;b=2">Rejoindre</a></p><p><img src="https://m.test/webservice/pluginfile.php/3/mod_forum/post/1/affiche%20A.png?token=TOKEN" alt=""></p>',
+    attachments: [{ filename: 'plan.pdf', fileurl: 'https://m.test/webservice/pluginfile.php/3/mod_forum/attachment/1/plan.pdf?token=TOKEN', filesize: 5, mimetype: 'application/pdf' }],
   }];
   const { data, newItems } = await sync(m, {}, NOW);
   const [c1, c2] = data.courses;
@@ -387,7 +388,7 @@ test('noms, notes et annonces nettoyés, liens et images conservés', async () =
   assert.strictEqual(c1.fullname, 'Algorithmique & preuves');
   assert.strictEqual(c1.sections[0].name, 'Séance 1');
   assert.deepStrictEqual([c1.title, c1.tag], ['Algorithmique & preuves', 'INF1']);
-  assert.deepStrictEqual([c2.title, c2.tag], ['Algèbre', 'Algèbre'], 'le code et le long « nom abrégé » ne servent pas d\'étiquette');
+  assert.deepStrictEqual([c2.title, c2.tag], ['Algèbre', 'Algèbre'], 'the code and the long "short name" aren’t used as a label');
   assert.deepStrictEqual(c1.grades.map((g) => [g.name, g.grade, g.max]), [['Quiz "1"', '71', 100], ['Projet', 'B (83.5 %)', null]]);
   assert.strictEqual(c1.grades[0].feedback, 'Bien\n\na < b');
   assert.strictEqual(c1.courseGrade, '88.50');
@@ -395,10 +396,10 @@ test('noms, notes et annonces nettoyés, liens et images conservés', async () =
   assert.deepStrictEqual([a.subject, a.author, a.time], ['Zoom & salle', "Pr. O'Neil", NOW - DAY]);
   assert.deepStrictEqual(a.links, [{ url: 'https://zoom.test/j/1?a=1&b=2', text: 'Rejoindre' }]);
   assert.deepStrictEqual(a.attachments.map((f) => f.name), ['plan.pdf', 'affiche A.png']);
-  assert.ok(!JSON.stringify([data, newItems]).includes('JETON'), 'le jeton n\'est jamais enregistré avec les données');
+  assert.ok(!JSON.stringify([data, newItems]).includes('TOKEN'), 'the token is never saved with the data');
 });
 
-test('textes placés entre les activités : conservés à leur place, avec leurs liens', async () => {
+test('texts placed between the activities: kept at their place, with their links', async () => {
   const m = fakeMoodle();
   const label = (id, description, extra = {}) => ({ id, name: 'Texte…', modname: 'label', description, ...extra });
   const [a, b] = m.contents[1][0].modules;
@@ -408,7 +409,7 @@ test('textes placés entre les activités : conservés à leur place, avec leurs
   ];
   const { data, newItems } = await sync(m, {}, NOW);
   const s = data.courses[0].sections[0];
-  assert.deepStrictEqual(s.modules.map((x) => x.id), [a.id, b.id], 'ce ne sont pas des activités');
+  assert.deepStrictEqual(s.modules.map((x) => x.id), [a.id, b.id], 'these aren’t activities');
   assert.deepStrictEqual(s.labels.map((l) => [l.id, l.after, l.text]), [[1, null, 'Visio : rejoindre'], [3, a.id, 'À lire avant :'], [4, b.id, '']]);
   assert.deepStrictEqual(s.labels[0].links, [{ url: 'https://visio.test/j?token=9', text: 'rejoindre' }]);
   assert.deepStrictEqual(s.labels[2].images.map((f) => f.name), ['horaires.png']);
@@ -416,9 +417,9 @@ test('textes placés entre les activités : conservés à leur place, avec leurs
   assert.ok(!newItems.some((i) => [1, 3, 4].includes(i.moduleId)));
 });
 
-test('rien ne se perd en silence : images des textes, raison d’une section verrouillée, longues consignes entières', async () => {
+test('nothing is lost silently: pictures of the texts, reason of a locked section, long instructions in full', async () => {
   const m = fakeMoodle();
-  const picture = (name) => `<img alt="" src="https://m.test/webservice/pluginfile.php/3/x/intro/${name}?token=JETON">`;
+  const picture = (name) => `<img alt="" src="https://m.test/webservice/pluginfile.php/3/x/intro/${name}?token=TOKEN">`;
   const long = 'Lire attentivement les consignes. '.repeat(100).trim();
   m.contents[1][0].summary = `<p>Plan du semestre</p>${picture('plan.png')}`;
   m.contents[1][0].modules[0].description = `<p>${long}</p>${picture('schema%20A.png')}`;
@@ -431,22 +432,22 @@ test('rien ne se perd en silence : images des textes, raison d’une section ver
   assert.deepStrictEqual(first.modules[0].images.map((f) => f.name), ['schema A.png']);
   assert.ok(!('images' in first.modules[1]) && !('availability' in first));
   assert.deepStrictEqual([locked.name, locked.availability, locked.modules], ['Chapitre 9', 'Disponible à partir du 3 mars', []]);
-  assert.ok(!JSON.stringify([data, newItems]).includes('JETON'));
+  assert.ok(!JSON.stringify([data, newItems]).includes('TOKEN'));
 });
 
-test('noms de cours : code retiré, sauf si deux cours portent le même nom', () => {
+test('course names: code removed, unless two courses have the same name', () => {
   const names = S.nameCourses([
     { fullname: '123456.7.8901 - Analyse', shortname: 'x'.repeat(40) },
     { fullname: '999999.7.8901 - Analyse', shortname: '' },
     { fullname: '2024 - Projet', shortname: 'PRJ' },
     { fullname: 'Algorithmique', shortname: 'INF301' },
-    { fullname: 'Botanique', shortname: '654321-2' }, // un numéro ne dit pas de quel cours il s'agit
+    { fullname: 'Botanique', shortname: '654321-2' }, // a number doesn't tell which course it is
   ]);
   assert.deepStrictEqual(names.map((c) => c.title), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', '2024 - Projet', 'Algorithmique', 'Botanique']);
   assert.deepStrictEqual(names.map((c) => c.tag), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', 'PRJ', 'INF301', 'Botanique']);
 });
 
-test('sous-sections (Moodle 4.5) : affichées sous leur section, pas à la fin', async () => {
+test('subsections (Moodle 4.5): shown under their section, not at the end', async () => {
   const m = fakeMoodle();
   m.contents[1] = [
     { id: 100, section: 1, name: 'Chapitre 1', modules: [{ id: 5, name: 'Partie A', modname: 'subsection', customdata: '{"sectionid":"900"}' }] },
@@ -459,54 +460,12 @@ test('sous-sections (Moodle 4.5) : affichées sous leur section, pas à la fin',
 });
 
 // ---------------------------------------------------------------------------
-// Notifications et rappels
-// ---------------------------------------------------------------------------
-
-test('rappels : 24 h puis 2 h, une seule fois, et de nouveau si l\'échéance est repoussée', () => {
-  const d = { id: 1, name: 'TP', time: NOW + 20 * HOUR, actionable: true, courseName: 'Algo' };
-  const run = (list, sent, now) => S.dueReminders(list, sent, now, null, 'fr');
-  let r = run([d], {}, NOW);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:24']);
-  r = run([d], r.sent, NOW + HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([], r.sent, NOW + 2 * HOUR); // liste vide à cause d'une panne : on n'oublie pas
-  r = run([d], r.sent, NOW + 3 * HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([d], r.sent, NOW + 18.5 * HOUR);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:2']);
-  const moved = { ...d, time: NOW + 5 * DAY };
-  r = run([moved], r.sent, NOW + 19 * HOUR);
-  assert.deepStrictEqual(r.reminders, []);
-  r = run([moved], r.sent, NOW + 5 * DAY - 10 * HOUR);
-  assert.deepStrictEqual(r.reminders.map((x) => x.key), ['1:24'], 'nouvelle date → nouveau rappel');
-  assert.deepStrictEqual(run([{ ...d, actionable: false }], {}, NOW).reminders, []);
-});
-
-test('notifications : nom court du cours, texte court compréhensible seul', () => {
-  const data = { courses: S.nameCourses([{ id: 1, fullname: '123456.7.8901 - Algèbre', shortname: '123456.7.8901 - Algèbre - Semestre A' }]) };
-  const items = [
-    { type: 'grade', courseId: 1, title: 'TP 1', grade: 'A', max: null },
-    { type: 'updated_files', courseId: 1, title: 'TD', files: [{ name: 'a.pdf' }, { name: 'b.pdf' }] },
-  ];
-  assert.deepStrictEqual(S.buildNotifications([items[0]], data, 4, 'fr'), [{ courseId: 1, title: 'Nouvelle note · Algèbre', body: 'TP 1 : A' }]);
-  assert.strictEqual(S.buildNotifications([items[1]], data, 4, 'fr')[0].title, '2 fichiers mis à jour · Algèbre');
-  const grouped = S.buildNotifications(items, data, 4, 'fr')[0];
-  assert.strictEqual(grouped.title, '2 nouveautés · Algèbre'); // la phrase d'abord : un cours en hébreu mettrait les mots dans le désordre
-  assert.ok(grouped.body.includes('TP 1') && grouped.body.includes('TD'));
-  // Trop de cours d'un coup : les derniers sont regroupés
-  const five = [1, 2, 3, 4, 5];
-  const many = S.buildNotifications(five.map((id) => ({ type: 'grade', courseId: id, title: 'Quiz', grade: '85', max: 100 })), { courses: five.map((id) => ({ id, shortname: `C${id}` })) }, 4, 'fr');
-  assert.strictEqual(many[0].body, 'Quiz : 85/100');
-  assert.deepStrictEqual([many.length, many[3]], [4, { courseId: 0, title: 'Et 2 autres cours mis à jour', body: 'C4 · C5' }]);
-});
-
-// ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
 
 const answer = (status, body) => ({ ok: status < 400, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 
-test('serveur qui ne répond pas : la requête est abandonnée au lieu de bloquer l\'appli', async () => {
+test('server that doesn’t answer: the request is dropped instead of blocking the app', async () => {
   let aborted = false;
   const c = new MoodleClient('https://m.test', 'T', (_u, o) => new Promise(() => { o.signal.addEventListener('abort', () => { aborted = true; }); }));
   c.timeout = 30;
@@ -515,17 +474,17 @@ test('serveur qui ne répond pas : la requête est abandonnée au lieu de bloque
 });
 
 // ---------------------------------------------------------------------------
-// Ce que Moodle donne à part ou par morceaux
+// What Moodle gives separately or in pieces
 // ---------------------------------------------------------------------------
 
-/** Fichier joint à un devoir, tel que Moodle le décrit (sans `type`). */
+/** File attached to an assignment, as Moodle describes it (without `type`). */
 function joined(name, time) {
   const { type, ...f } = file(name, time);
   return f;
 }
 const assignment = (id, extra = {}) => ({ id, name: `Devoir ${id}`, modname: 'assign', url: `https://m.test/mod/assign/view.php?id=${id}`, ...extra });
 
-test('devoirs : énoncés joints et consignes affichés, chaque nouveau fichier signalé une fois', async () => {
+test('assignments: attached files and instructions shown, each new file reported once', async () => {
   const m = fakeMoodle();
   m.contents[1][0].modules.push(assignment(50), assignment(51, { description: '<p>Consignes affichées sur la page</p>' }));
   m.assignments[1] = [
@@ -542,7 +501,7 @@ test('devoirs : énoncés joints et consignes affichés, chaque nouveau fichier 
   m.assignments[1][0].introattachments.push(joined('annexe.pdf', NOW + HOUR));
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['new_files:Devoir 50']);
 
-  // Panne, puis fonction refusée : les énoncés déjà connus ne redeviennent pas « nouveaux »
+  // Failure, then function refused: the files already known don't become "new" again
   for (const [code, kept] of [['http', 2], ['accessexception', 0]]) {
     m.fail = (fn) => (fn === 'mod_assign_get_assignments' ? code : null);
     assert.deepStrictEqual(titles(await sync(m, store, NOW + 3 * HOUR)), []);
@@ -557,14 +516,14 @@ test('devoirs : énoncés joints et consignes affichés, chaque nouveau fichier 
   assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.files.length]), [['new_module', 1]]);
 });
 
-test('devoirs : à la mise à jour de l’appli, les énoncés qu’elle ne montrait pas encore ne sont pas tous « nouveaux »', async () => {
+test('assignments: when the app is updated, the files it didn’t show yet aren’t all "new"', async () => {
   const m = fakeMoodle();
   m.contents[1][0].modules.push(assignment(50));
   m.assignments[1] = [{ cmid: 50, introattachments: [joined('sujet.pdf', NOW - DAY)] }];
   const old = { 'm:50': 1, on: 0 };
   for (const c of [1, 2]) for (const x of m.contents[c][0].modules) { old[`m:${x.id}`] = 1; for (const f of x.contents || []) old[`f:${x.id}:/${f.filename}`] = f.timemodified; }
   const store = { snapshot: old, feed: [], lastSync: NOW - DAY };
-  m.fail = (fn) => (fn === 'mod_assign_get_assignments' ? 'http' : null); // la première fois, Moodle ne répond pas
+  m.fail = (fn) => (fn === 'mod_assign_get_assignments' ? 'http' : null); // the first time, Moodle doesn't answer
   assert.deepStrictEqual(titles(await sync(m, store, NOW)), []);
   m.fail = () => null;
   assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
@@ -572,12 +531,12 @@ test('devoirs : à la mise à jour de l’appli, les énoncés qu’elle ne mont
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 2 * HOUR)), ['new_files:Devoir 50']);
 });
 
-test('commentaire de l’enseignant sans note : affiché et signalé, puis la note quand elle arrive', async () => {
+test('teacher feedback without a grade: shown and reported, then the grade when it arrives', async () => {
   const m = fakeMoodle();
   const item = (id, extra) => ({ id, itemname: `Devoir ${id}`, itemtype: 'mod', graderaw: null, gradeformatted: '-', percentageformatted: '-', gradedategraded: NOW - 100 * DAY, feedback: '', ...extra });
   const total = (extra) => ({ id: 9, itemtype: 'course', gradeformatted: '80,00', ...extra });
   m.grades[1] = [item(1), item(2, { feedback: '<p>Ancien commentaire</p>' }), item(3), total()];
-  // Ancienne version de l'appli : elle ne connaissait pas ces commentaires
+  // Old version of the app: it didn't know about this feedback
   const old = { on: 0 };
   for (const c of [1, 2]) for (const x of m.contents[c][0].modules) { old[`m:${x.id}`] = 1; for (const f of x.contents) old[`f:${x.id}:/${f.filename}`] = f.timemodified; }
   const store = { snapshot: old, feed: [], lastSync: NOW - DAY };
@@ -588,9 +547,9 @@ test('commentaire de l’enseignant sans note : affiché et signalé, puis la no
   m.grades[1][0] = item(1, { feedback: '<p>Bon début,<br>à compléter.</p>', gradedategraded: NOW + HOUR });
   let r = await sync(m, store, NOW + 2 * HOUR);
   assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.title, i.grade, i.text]), [['grade', 'Devoir 1', '', 'Bon début,\nà compléter.']]);
-  assert.deepStrictEqual(S.buildNotifications(r.newItems, store.data).map((n) => [n.title, n.body]), [['Nouveau commentaire · INF1', 'Devoir 1 : Bon début, à compléter.']]);
+  assert.deepStrictEqual(N.buildNotifications(r.newItems, store.data).map((n) => [n.title, n.body]), [['Nouveau commentaire · INF1', 'Devoir 1 : Bon début, à compléter.']]);
 
-  // La note est recalculée par Moodle (« Erreur » pendant ce temps), puis arrive
+  // The grade is recalculated by Moodle ("Error" in the meantime), then arrives
   Object.assign(m.grades[1][0], { gradeneedsupdate: 1, gradeformatted: 'Erreur' });
   m.grades[1][3] = total({ gradeneedsupdate: 1, gradeformatted: 'Erreur' });
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 3 * HOUR)), []);
@@ -598,12 +557,12 @@ test('commentaire de l’enseignant sans note : affiché et signalé, puis la no
   Object.assign(m.grades[1][0], { gradeneedsupdate: 0, graderaw: 85, gradeformatted: '85,00', grademax: 100 });
   r = await sync(m, store, NOW + 4 * HOUR);
   assert.deepStrictEqual(r.newItems.map((i) => [i.type, i.title, i.grade, i.text]), [['grade', 'Devoir 1', '85,00', undefined]]);
-  // Note retirée, commentaire gardé : ce n'est pas une nouveauté
+  // Grade removed, feedback kept: this isn't news
   Object.assign(m.grades[1][0], { graderaw: null, gradeformatted: '-' });
   assert.deepStrictEqual(titles(await sync(m, store, NOW + 5 * HOUR)), []);
 });
 
-test('échéances : toutes celles du semestre, même si Moodle les donne 50 par 50', async () => {
+test('deadlines: all those of the semester, even if Moodle gives them 50 at a time', async () => {
   const m = fakeMoodle();
   m.events = Array.from({ length: 120 }, (_, i) => ({ id: 900 + i, name: `Devoir ${i}`, timesort: NOW + i * HOUR, course: m.courses[0], url: 'https://m.test/mod/assign/view.php?id=5' }));
   const store = {};
@@ -611,12 +570,12 @@ test('échéances : toutes celles du semestre, même si Moodle les donne 50 par 
   assert.strictEqual(store.data.deadlines.length, 120);
   assert.strictEqual(m.calls.filter((c) => c.startsWith('core_calendar')).length, 3);
   let calls = 0;
-  m.fail = (fn) => (fn.startsWith('core_calendar') && ++calls > 1 ? 'http' : null); // panne au milieu de la liste
+  m.fail = (fn) => (fn.startsWith('core_calendar') && ++calls > 1 ? 'http' : null); // failure in the middle of the list
   await sync(m, store, NOW + HOUR);
   assert.strictEqual(store.data.deadlines.length, 120);
 });
 
-test('liste des cours : demandée sans compter les inscrits, si ce Moodle le permet', async () => {
+test('course list: requested without counting the participants, if this Moodle allows it', async () => {
   const m = fakeMoodle();
   const asked = [];
   const { call } = m.client;
@@ -631,25 +590,25 @@ test('liste des cours : demandée sans compter les inscrits, si ce Moodle le per
   assert.strictEqual(store.data.courses.length, 2);
 });
 
-test('notification déjà lue sur le site de Moodle : dans le fil, mais lue et sans alerte', async () => {
+test('notification already read on the Moodle site: in the feed, but read and without an alert', async () => {
   const m = fakeMoodle();
   const store = {};
   await sync(m, store, NOW);
   m.notifications = [{ id: 2, subject: 'Lue', timecreated: NOW + HOUR, read: true }, { id: 1, subject: 'Pas lue', timecreated: NOW + HOUR, read: false }];
   const r = await sync(m, store, NOW + 2 * HOUR);
   assert.deepStrictEqual(r.newItems.map((i) => [i.title, i.read]), [['Lue', true], ['Pas lue', false]]);
-  assert.deepStrictEqual(S.filterForNotification(r.newItems).map((i) => i.title), ['Pas lue']);
+  assert.deepStrictEqual(N.filterForNotification(r.newItems).map((i) => i.title), ['Pas lue']);
 });
 
-test('annonce épinglée, plus vieille que les autres : une annonce oubliée ne remonte pas comme nouvelle', async () => {
+test('pinned announcement, older than the others: a forgotten announcement doesn’t come up as new', async () => {
   const m = fakeMoodle();
   const list = Array.from({ length: 30 }, (_, i) => ({ discussion: 500 + i, subject: `A${i}`, message: 'x', created: NOW - (30 + i) * DAY }));
   const pinned = { discussion: 400, subject: 'Épinglée', message: 'x', created: NOW - 300 * DAY, pinned: true };
   m.discussions[10] = [pinned, ...list];
   const store = {};
   await sync(m, store, NOW);
-  assert.deepStrictEqual(store.data.courses.map((c) => c.fullForums), [[10], []], 'il y en a de plus anciennes sur Moodle');
-  m.discussions[10] = [pinned, ...list.slice(1)]; // une annonce supprimée : la suivante entre dans la liste
+  assert.deepStrictEqual(store.data.courses.map((c) => c.fullForums), [[10], []], 'there are older ones on Moodle');
+  m.discussions[10] = [pinned, ...list.slice(1)]; // an announcement is deleted: the next one enters the list
   assert.deepStrictEqual(titles(await sync(m, store, NOW + HOUR)), []);
 });
 
@@ -661,7 +620,7 @@ test('erreurs du serveur : codes clairs', async () => {
   await assert.rejects(() => run(async () => answer(200, { exception: 'x', errorcode: 'sitemaintenance', message: 'Maintenance' })), (e) => isTransientError(e) && /^\[maintenance\]/.test(e.message));
 });
 
-test('adresse des fichiers : jeton ajouté seulement pour ce Moodle, jamais enregistré', () => {
+test('address of the files: token added only for this Moodle, never saved', () => {
   const c = new MoodleClient('https://m.test/moodle', 'T');
   assert.strictEqual(c.fileUrl('https://m.test/moodle/pluginfile.php/1/a.pdf?forcedownload=1', { download: false }), 'https://m.test/moodle/webservice/pluginfile.php/1/a.pdf?token=T');
   assert.strictEqual(c.fileUrl('https://m.test/moodle/pluginfile.php/1/a.pdf', { download: true }), 'https://m.test/moodle/webservice/pluginfile.php/1/a.pdf?forcedownload=1&token=T');
@@ -670,17 +629,17 @@ test('adresse des fichiers : jeton ajouté seulement pour ce Moodle, jamais enre
   assert.strictEqual(stripToken(`${doc}?forcedownload=1&token=abc`), `${doc}?forcedownload=1`);
   assert.strictEqual(stripToken(`${doc}?token=abc&a=1#p`), `${doc}?a=1#p`);
   assert.strictEqual(stripToken(`${doc}?token=abc`), doc);
-  assert.strictEqual(stripToken('https://visio.test/salle?token=abc'), 'https://visio.test/salle?token=abc', 'le « token » d\'un autre site fait partie du lien');
+  assert.strictEqual(stripToken('https://visio.test/salle?token=abc'), 'https://visio.test/salle?token=abc', 'the "token" of another site is part of the link');
   assert.strictEqual(stripToken(null), null);
 });
 
-test('adresse tapée par l\'utilisateur', () => {
+test('address typed by the user', () => {
   for (const bad of ['', '   ', 'jct', 'mon moodle', 'https://']) assert.throws(() => normalizeSiteUrl(bad), /\[badUrl\]/, JSON.stringify(bad));
   assert.strictEqual(normalizeSiteUrl(' https://M.Test/mod/forum/view.php?id=3 '), 'https://m.test');
   assert.strictEqual(normalizeSiteUrl('http://localhost:8099/'), 'http://localhost:8099');
 });
 
-test('recherche du site : racine, https, et messages d\'erreur précis', async () => {
+test('finding the site: root, https, and precise error messages', async () => {
   const cfg = (extra = {}) => answer(200, [{ error: false, data: { sitename: 'École', wwwroot: 'https://m.test', httpswwwroot: 'https://m.test', typeoflogin: 1, launchurl: 'https://m.test/l', enablemobilewebservice: 1, ...extra } }]);
   const seen = [];
   const at = (rules) => async (u) => { const b = u.replace('/lib/ajax/service-nologin.php?info=tool_mobile_get_public_config', ''); seen.push(b); const r = rules[b]; if (!r) throw new TypeError('introuvable'); return r; };
@@ -691,13 +650,13 @@ test('recherche du site : racine, https, et messages d\'erreur précis', async (
   await assert.rejects(() => findSite('m.test', at({ 'https://m.test': cfg({ enablemobilewebservice: 0 }) })), /\[wsDisabled\]/);
   seen.length = 0;
   await assert.rejects(() => findSite('m.test/a', at({})), /\[unreachable\]/);
-  assert.deepStrictEqual(seen, ['https://m.test/a'], 'serveur injoignable : on n\'insiste pas');
+  assert.deepStrictEqual(seen, ['https://m.test/a'], 'server unreachable: no insisting');
 });
 
-test('démo : les contenus publiés restent nouveaux après un redémarrage', async () => {
+test('demo: published content stays new after a restart', async () => {
   const store = {};
   const once = async () => {
-    delete require.cache[require.resolve('../src/main/demo')]; // comme si on relançait l'appli
+    delete require.cache[require.resolve('../src/main/demo')]; // as if the app were restarted
     const c = require('../src/main/demo').createDemoClient();
     c.publishSomething();
     const now = Math.floor(Date.now() / 1000);
@@ -710,17 +669,4 @@ test('démo : les contenus publiés restent nouveaux après un redémarrage', as
   await new Promise((r) => { setTimeout(r, 5); });
   const again = await once();
   assert.ok(again.newItems.some((i) => i.type === 'new_module' || i.type === 'new_files'));
-});
-
-test('cours non suivis : ni notification ni rappel, et le choix ne passe pas à un autre Moodle', () => {
-  const items = [{ courseId: 1, type: 'announcement', title: 'A' }, { courseId: 2, type: 'grade', title: 'B' }, { type: 'notification', title: 'Sans cours' }];
-  assert.deepStrictEqual(S.filterForNotification(items, { unfollowed: [2] }).map((i) => i.title), ['A', 'Sans cours']);
-  assert.deepStrictEqual(S.filterForNotification(items).map((i) => i.title), ['A', 'B', 'Sans cours'], 'tout est suivi par défaut');
-  const deadlines = [{ id: 7, courseId: 2, name: 'Devoir', time: NOW + 3600 }];
-  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [2] }), {}, NOW).reminders.length, 0);
-  assert.strictEqual(S.dueReminders(S.followed(deadlines, { unfollowed: [3] }), {}, NOW).reminders.length, 1);
-  const saved = { theme: 'dark', unfollowed: [2], unfollowedSite: 'https://a.test' };
-  assert.deepStrictEqual(S.settingsForSite(saved, 'https://a.test'), saved);
-  assert.deepStrictEqual(S.settingsForSite(saved, 'https://b.test'), { theme: 'dark' });
-  assert.deepStrictEqual(S.settingsForSite(undefined, 'https://b.test'), {});
 });

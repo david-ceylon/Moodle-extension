@@ -1,9 +1,10 @@
 'use strict';
 /**
- * Cœur commun de la web-app, de l'appli Android et de l'extension Chrome (page ET tâche de fond) :
- *  - stockage clé/valeur sur IndexedDB (même base partout : 'moodle-plus') ;
- *  - une synchronisation complète : récupération Moodle → détection des nouveautés → enregistrement.
- * Script « classique » (pas un module) : utilisable par une page et par un service worker (importScripts).
+ * Common core of the web app, the Android app and the Chrome extension (page AND background task):
+ *  - key/value storage on IndexedDB (same database everywhere: 'moodle-plus');
+ *  - one complete sync: fetch Moodle → detect what is new → save;
+ *  - choice of the notifications to show, with those that wait.
+ * "Classic" script (not a module): usable by a page and by a service worker (importScripts).
  */
 (function () {
   function openKV(name = 'moodle-plus') {
@@ -15,7 +16,7 @@
           req.onupgradeneeded = () => req.result.createObjectStore('kv');
           req.onsuccess = () => {
             const db = req.result;
-            // Le navigateur peut fermer la connexion (page longtemps en veille, iPhone…) : on la rouvrira au prochain accès
+            // The browser may close the connection (page asleep for long, iPhone…): it is reopened on the next access
             db.onclose = () => { dbp = null; };
             db.onversionchange = () => { dbp = null; db.close(); };
             resolve(db);
@@ -27,20 +28,20 @@
       return dbp;
     };
 
-    /** Lance `run(magasin, transaction)` ; `result()` est lu une fois tout enregistré. */
+    /** Runs `run(store, box)`; `box.value` is read once everything is saved. */
     const tx = async (mode, run) => {
       let t;
       try {
         t = (await open()).transaction('kv', mode);
       } catch {
-        dbp = null; // connexion perdue : un nouvel essai
+        dbp = null; // connection lost: try again
         t = (await open()).transaction('kv', mode);
       }
       return new Promise((resolve, reject) => {
         const box = { value: undefined, error: null };
         t.oncomplete = () => resolve(box.value);
-        // « abort » arrive aussi sans « error » (stockage plein…) : sans lui, l'appli attendrait pour toujours
-        t.onabort = () => reject(box.error || t.error || new Error('Enregistrement impossible'));
+        // "abort" also comes without "error" (storage full…): without it, the app would wait forever
+        t.onabort = () => reject(box.error || t.error || new Error('Could not save'));
         try {
           run(t.objectStore('kv'), box);
         } catch (e) {
@@ -61,8 +62,8 @@
       del: (k) => tx('readwrite', (s) => { s.delete(k); }),
       clear: () => tx('readwrite', (s) => { s.clear(); }),
       /**
-       * Lit `keys`, appelle `fn(valeurs)` et enregistre ce qu'elle renvoie ({ clé: valeur }, ou rien) d'un seul bloc :
-       * la page et la tâche de fond écrivent dans la même base, rien ne doit s'intercaler entre lecture et écriture.
+       * Reads `keys`, calls `fn(values)` and saves what it returns ({ key: value }, or nothing) in one block:
+       * the page and the background task write to the same database, nothing may come between the read and the write.
        */
       update: (keys, fn) => tx('readwrite', (s, box) => {
         const values = {};
@@ -81,7 +82,7 @@
           };
         }
       }),
-      /** Efface tout sauf `keep`, puis enregistre `values`, d'un seul bloc (connexion, déconnexion, démo). */
+      /** Deletes everything except `keep`, then saves `values`, in one block (sign-in, sign-out, demo). */
       reset: (keep, values) => tx('readwrite', (s) => {
         s.getAllKeys().onsuccess = (e) => {
           for (const k of e.target.result) if (!keep.includes(k)) s.delete(k);
@@ -91,15 +92,15 @@
     };
   }
 
-  /** Vrai si `client` correspond toujours au compte enregistré (l'utilisateur a pu se déconnecter entre-temps). */
+  /** True if `client` still belongs to the saved account (the user may have signed out in the meantime). */
   function sameAccount(client, acc) {
     if (!acc) return false;
     return client.demo ? !!acc.demo : acc.token === client.token;
   }
 
   /**
-   * Synchronise une fois et enregistre tout.
-   * Renvoie { data, newItems, first, feed } ; erreur `code: 'cancelled'` si le compte a changé pendant la récupération.
+   * Syncs once and saves everything.
+   * Returns { data, newItems, first, feed }; error `code: 'cancelled'` if the account changed while fetching.
    */
   async function syncOnce({ db, client, now = Math.floor(Date.now() / 1000), onProgress = () => {}, dormantMaxAge = 0 }) {
     const S = globalThis.MoodleSync;
@@ -109,19 +110,36 @@
     let result = null;
     await db.update(['account', 'data', 'snapshot', 'feed', 'lastSync'], (cur) => {
       if (!sameAccount(client, cur.account)) return null;
-      // Une synchronisation commencée APRÈS celle-ci (page et tâche de fond en même temps) est déjà enregistrée : elle est plus récente
+      // A sync started AFTER this one (page and background task at the same time) is already saved: it is more recent
       if (cur.data && cur.lastSync > now && cur.lastSync <= Date.now() / 1000) {
         result = { data: cur.data, feed: cur.feed || [], newItems: [], first: false };
         return null;
       }
       result = S.applySync(data, cur, now);
       const saved = { data, snapshot: result.snapshot, feed: result.feed, lastSync: now, expiredNotified: false };
-      if (result.otherUser) saved.sentReminders = {};
+      if (result.otherUser) Object.assign(saved, { sentReminders: undefined, heldNews: undefined });
       return saved;
     });
-    if (!result) throw Object.assign(new Error('[cancelled] Compte modifié pendant la synchronisation'), { code: 'cancelled' });
+    if (!result) throw Object.assign(new Error('[cancelled] Account changed during the sync'), { code: 'cancelled' });
     return result;
   }
 
-  globalThis.MoodleWebCore = { openKV, syncOnce };
+  /**
+   * Notifications to show now: news (`items`, plus those that were waiting) and deadline reminders.
+   * To be called at each check, even without news. `seen`: the page is on screen, with these news in it: nothing is kept for later.
+   */
+  async function announce({ db, items, data, settings, seen = false, now = Math.floor(Date.now() / 1000) }) {
+    const N = globalThis.MoodleNotify;
+    const common = { settings, data, now, lang: settings.lang };
+    let news;
+    let due;
+    await db.update(['heldNews', 'sentReminders'], (cur) => {
+      news = N.planNews({ ...common, items, held: cur.heldNews });
+      due = N.planReminders({ ...common, deadlines: data && data.deadlines, sent: cur.sentReminders });
+      return { heldNews: seen ? undefined : news.held, sentReminders: due.sent };
+    });
+    return { notifications: [...news.notifications, ...due.reminders], newItems: news.count, reminders: due.reminders.length };
+  }
+
+  globalThis.MoodleWebCore = { openKV, syncOnce, announce };
 })();

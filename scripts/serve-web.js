@@ -1,5 +1,5 @@
 'use strict';
-// Petit serveur local pour tester la web-app téléphone : node scripts/serve-web.js [port]
+// Small local server to try the phone web app: node scripts/serve-web.js [port]
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -15,4 +15,4 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
     res.end(buf);
   });
-}).listen(port, () => console.log(`Web-app sur http://localhost:${port}/`));
+}).listen(port, () => console.log(`Web app on http://localhost:${port}/`));

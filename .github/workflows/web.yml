@@ -1,8 +1,8 @@
-# Publie la web-app téléphone sur GitHub Pages à chaque push sur la branche par défaut.
-# Activation (une seule fois) : Settings → Pages → Source : « GitHub Actions ».
-# Deux jobs séparés (construction puis publication) : c'est la disposition recommandée par GitHub,
-# elle laisse le temps à l'artefact d'être enregistré avant la publication.
-name: Appli téléphone (GitHub Pages)
+# Publishes the phone web app on GitHub Pages at each push on the default branch.
+# To turn it on (only once): Settings → Pages → Source: "GitHub Actions".
+# Two separate jobs (build, then publish): the layout recommended by GitHub,
+# it leaves the artifact time to be stored before it is published.
+name: Phone app (GitHub Pages)
 
 on:
   push:

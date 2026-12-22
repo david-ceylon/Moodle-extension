@@ -1,7 +1,7 @@
-# Construit l'appli Android (APK) et la publie dans la release « android » :
+# Builds the Android app (APK) and publishes it in the "android" release:
 #   https://github.com/david-ceylon/Moodle-extension/releases/download/android/Moodle-Plus.apk
-# Se lance tout seul quand le code change sur la branche principale, ou à la main (Actions → Run workflow).
-name: Appli Android
+# Runs by itself when the code changes on the main branch, or by hand (Actions → Run workflow).
+name: Android app
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
       - 'capacitor.config.json'
       - 'package.json'
       - 'package-lock.json'
-      - 'scripts/build-web.js'
+      - 'scripts/**'
       - '.github/workflows/android.yml'
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npm test
-      - name: Interface embarquée dans l'appli
+      - name: Interface embedded in the app
         run: NATIVE=1 node scripts/build-web.js && npx cap sync android
       - name: Release signing key (required ANDROID_KEYSTORE_* secrets)
         env:
@@ -57,7 +57,7 @@ jobs:
           echo "$KS" | base64 -d > android/app/private.keystore
           echo "MOODLEPLUS_KEYSTORE=private.keystore" >> "$GITHUB_ENV"
           echo "Signing key loaded from secrets (alias set, password set)."
-      - name: Compilation de l'APK
+      - name: Build the APK
         working-directory: android
         env:
           VERSION_CODE: ${{ github.run_number }}
@@ -72,11 +72,11 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: android
-          name: Appli Android
+          name: Android app
           make_latest: false
           body: |
-            **Installer sur le téléphone :** ouvrez ce lien depuis le téléphone, téléchargez `Moodle-Plus.apk` et ouvrez-le.
-            Android demandera d'autoriser l'installation depuis le navigateur (« sources inconnues ») : acceptez une fois.
+            **Install on the phone:** open this link on the phone, download `Moodle-Plus.apk` and open it.
+            Android will ask to allow installing from the browser ("unknown sources"): accept once.
 
-            Version : build ${{ github.run_number }} (${{ github.sha }})
+            Version: build ${{ github.run_number }} (${{ github.sha }})
           files: Moodle-Plus.apk

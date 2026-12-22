@@ -1,11 +1,12 @@
 'use strict';
 /**
- * Test de la logique de l'appli Android SANS émulateur : on charge la version « native » de l'interface
- * dans un Chrome mobile, en simulant les deux briques natives (navigateur intégré InAppBrowser et
- * bouton retour). La connexion passe par les vraies pages du faux Moodle (mot de passe + 2FA),
- * et la redirection finale moodlemobile://token=… est transmise comme le ferait Android.
- *   NATIVE=1 node scripts/build-web.js && node test/e2e-android.js [dossier-captures]
+ * Test of the logic of the Android app WITHOUT an emulator: the "native" version of the interface is loaded
+ * in a mobile Chrome, with the native parts simulated (InAppBrowser built-in browser, back button,
+ * background task). The sign-in goes through the real pages of the fake Moodle (password + 2FA),
+ * and the final redirection moodlemobile://token=… is passed on the way Android would do it.
+ *   NATIVE=1 node scripts/build-web.js && node test/e2e-android.js [screenshots-folder]
  */
+const assert = require('assert');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -22,6 +23,14 @@ const STUB = `
     },
     CapacitorBackgroundRunner: {
       async dispatchEvent(o) { window.__runnerCalls.push(JSON.parse(JSON.stringify(o))); return {}; },
+      // Notification touched: like the plugin, keeps the event until someone listens to it
+      addListener(ev, cb) {
+        if (ev !== 'backgroundRunnerNotificationReceived') return;
+        window.__touch = cb;
+        const kept = localStorage.getItem('test.touched');
+        localStorage.removeItem('test.touched');
+        if (kept) setTimeout(cb, 0, JSON.parse(kept));
+      },
       async requestPermissions() { window.__permAsked = true; return { notifications: 'granted' }; },
     },
   } };
@@ -54,14 +63,14 @@ const STUB = `
     if (process.env.DEBUG) context.on('requestfailed', (r) => console.log('failed:', r.url().slice(0, 80), r.failure()?.errorText));
     await page.goto('http://localhost:5198/');
     await page.waitForSelector('.login-card input');
-    console.log('🏫 site pré-rempli :', await page.inputValue('.login-card input'));
-    await page.screenshot({ path: path.join(outDir, '30-android-connexion.png') });
+    console.log('🏫 site already filled in:', await page.inputValue('.login-card input'));
+    await page.screenshot({ path: path.join(outDir, '30-android-sign-in.png') });
 
     await page.fill('.login-card input', origin);
     await page.click('text=Continuer');
-    await page.waitForSelector('text=Moodle Test (faux serveur)');
+    await page.waitForSelector('text=Moodle Test (fake server)');
 
-    // Le « navigateur intégré » : on transmet la redirection moodlemobile:// à l'appli, comme Android
+    // The "built-in browser": the moodlemobile:// redirection is passed on to the app, like Android does
     await context.route('**/admin/tool/mobile/launch.php*', async (route) => {
       const resp = await route.fetch({ maxRedirects: 0, headers: await route.request().allHeaders() });
       const loc = resp.headers()['location'] || '';
@@ -76,63 +85,111 @@ const STUB = `
     await page.click('button:has-text("Se connecter")');
     const iab = await popupPromise;
     await iab.waitForSelector('input[name=username]');
-    await page.screenshot({ path: path.join(outDir, '31-android-attente-2fa.png') });
-    await iab.fill('input[name=username]', 'etudiant');
+    await page.screenshot({ path: path.join(outDir, '31-android-waiting-2fa.png') });
+    await iab.fill('input[name=username]', 'student');
     await iab.fill('input[name=password]', 'secret');
     await iab.click('button');
     await iab.fill('input[name=code]', '123456');
     await iab.click('button');
 
     await page.waitForSelector('.feed-item', { timeout: 15000 }).catch(async (e) => { await page.screenshot({ path: path.join(outDir, 'debug.png') }); throw e; });
-    console.log('✅ connecté directement depuis le « téléphone » :', await page.locator('.feed-item').count(), 'nouveautés');
+    console.log('✅ signed in directly from the "phone":', await page.locator('.feed-item').count(), 'news items');
     const calls = await page.evaluate(() => window.__iabCalls);
-    console.log('🌐 page ouverte dans le navigateur intégré :', calls[0].url.replace(origin, '<moodle>').slice(0, 90));
+    assert.ok(calls[0].url.startsWith(`${origin}/admin/tool/mobile/launch.php?service=moodle_mobile_app&`), 'page opened in the built-in browser');
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(outDir, '32-android-nouveautes.png') });
+    await page.screenshot({ path: path.join(outDir, '32-android-feed.png') });
 
-    // L'appli a transmis son état à la tâche d'arrière-plan (et demandé l'autorisation de notifier)
+    // The app passed its state on to the background task (and asked for the permission to notify)
     await page.waitForFunction(() => window.__runnerCalls.some((c) => c.event === 'syncState'));
-    const call = (await page.evaluate(() => window.__runnerCalls)).find((c) => c.event === 'syncState');
-    console.log('🔔 état envoyé à l’arrière-plan :', call.label, '— jeton', call.details.account.token === server.TOKEN ? 'OK' : 'KO',
-      '— photo de', Object.keys(call.details.snapshot).length, 'éléments —', call.details.deadlines.length, 'échéances — autorisation demandée :', await page.evaluate(() => !!window.__permAsked));
-    // … et la VRAIE tâche d'arrière-plan comprend ce message
+    const runnerCalls = (event) => page.evaluate((e) => window.__runnerCalls.filter((c) => c.event === e), event);
+    const [call] = await runnerCalls('syncState');
+    assert.equal(call.label, 'fr.moodleplus.check');
+    assert.equal(call.details.account.token, server.TOKEN);
+    assert.ok(Object.keys(call.details.snapshot).length > 100 && call.details.deadlines.length > 0);
+    assert.equal(call.details.seen, true);
+    assert.ok(await page.evaluate(() => window.__permAsked));
+    // … and the REAL background task understands this message
     const bg = makeRunner();
     const res = await bg.dispatch('syncState', call.details);
     await fetch(origin + '/__publish');
     const check = await bg.dispatch('checkMoodle', {});
-    console.log('📲 tâche d’arrière-plan : rappels =', res.reminders, '; puis nouveautés détectées =', check.newItems, '→', bg.notifications.map((n) => n.title).join(' | '));
+    assert.deepEqual([res.reminders, check.newItems, bg.notifications.length], [1, 1, 2]);
+    console.log('🔔 background task:', bg.notifications.map((n) => n.title).join(' | '));
 
-    // Réglages : choix des notifications + bouton de test
+    // Notification touched, about a file the app doesn't know yet: course, sync, then the file is shown
+    const [reminder, news] = bg.notifications;
+    const touch = (n) => page.evaluate((e) => window.__touch(e), { actionTypeId: n.actionTypeId, notificationId: n.id });
+    const { highlight } = JSON.parse(news.actionTypeId);
+    assert.equal(await page.evaluate((id) => window.moodle.getState().then((s) => JSON.stringify(s.data).includes(`"id":${id}`)), highlight), false);
+    await touch(news);
+    await page.waitForSelector(`#mod-${highlight}`);
+    await page.waitForFunction((id) => { const r = document.getElementById(`mod-${id}`).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, highlight);
+    await page.screenshot({ path: path.join(outDir, '34-android-notification-touched.png') });
+    // Android gives the same event a second time: the user stays where they are
+    await page.click('.bottom-nav button:has-text("Nouveautés")');
+    await touch(news);
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('.topbar h1').innerText(), 'Nouveautés');
+    // App closed: the notification starts it on the right screen
+    await page.evaluate((e) => localStorage.setItem('test.touched', e), JSON.stringify({ actionTypeId: reminder.actionTypeId, notificationId: reminder.id }));
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.topbar h1')?.innerText === 'Échéances');
+    console.log('👆 notifications touched: file shown after a sync, then app started on the deadlines');
+
+    // A sync that ends with the app off screen: the background task is told that nobody saw its news
+    const visibility = (state) => page.evaluate((v) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }, state);
+    await page.waitForFunction(() => !document.querySelector('.topbar .spin'));
+    await page.evaluate(() => { window.__runnerCalls = []; });
+    await visibility('hidden');
+    await page.evaluate(() => window.moodle.sync());
+    await page.waitForFunction(() => window.__runnerCalls.some((c) => c.event === 'syncState'));
+    assert.deepEqual((await runnerCalls('syncState')).map((c) => c.details.seen), [false]);
+    await visibility('visible');
+    await page.waitForFunction(() => window.__runnerCalls.filter((c) => c.event === 'syncState').length === 2);
+    assert.equal((await runnerCalls('syncState'))[1].details.seen, true);
+
+    // Settings: choice of notifications + test button
     await page.click('.topbar button[title="Réglages"]');
     await page.click('.notify-option:has-text("Annonces") .switch');
     await page.click('text=Tester une notification');
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(outDir, '33-android-reglages.png') });
-    const events = (await page.evaluate(() => window.__runnerCalls)).map((c) => c.event);
-    const sett = (await page.evaluate(() => window.__runnerCalls)).filter((c) => c.event === 'settings').pop();
-    console.log('⚙️  événements envoyés :', [...new Set(events)].join(', '), '— annonces désactivées transmises :', sett && sett.details.settings.notifyAnnouncements === false);
+    await page.screenshot({ path: path.join(outDir, '33-android-settings.png') });
+    const { settings } = (await runnerCalls('settings')).pop().details;
+    assert.deepEqual([settings.notifyAnnouncements, settings.notifyGrades, settings.lang], [false, true, 'fr']);
+    assert.equal((await runnerCalls('test')).length, 1);
+    console.log('⚙️  settings and test passed on to the background task');
     await page.click('.modal button:has(svg) >> nth=0');
 
-    // Bouton retour Android
+    // Android back button
+    await page.click('.bottom-nav button:has-text("Nouveautés")');
     await page.click('.bottom-nav button:has-text("Échéances")');
     await page.evaluate(() => window.__appListeners.backButton());
     await page.waitForTimeout(200);
     const title = await page.locator('.topbar h1').innerText();
     await page.evaluate(() => window.__appListeners.backButton());
-    console.log('⬅️  retour : revenu sur', JSON.stringify(title), '— appli réduite au 2e appui :', await page.evaluate(() => !!window.__minimized));
+    assert.equal(title, 'Nouveautés');
+    console.log('⬅️  back: previous screen');
 
-    // Ouvrir un fichier → navigateur système
+    // Opening a file → system browser
     await page.evaluate(async () => {
       const st = await window.moodle.getState();
       await window.moodle.openFile(st.data.courses[0].sections[1].modules[0].files[0]);
     });
     const last = (await page.evaluate(() => window.__iabCalls)).pop();
-    console.log('📄 fichier ouvert avec', last.target, '(jeton présent :', last.url.includes('token='), ')');
+    assert.ok(last.target === '_system' && last.url.includes('token='), 'file opened by the phone');
 
-    // Les données restent après redémarrage de l'appli
+    // The data stays after restarting the app
     await page.reload();
     await page.waitForSelector('.bottom-nav');
-    console.log('💾 toujours connecté après redémarrage :', (await page.locator('.login-card').count()) === 0);
+    assert.equal(await page.locator('.login-card').count(), 0);
+    // … and "back", screen after screen, ends up putting the app in the background
+    for (let i = 0; i < 20 && !(await page.evaluate(() => window.__minimized)); i++) {
+      await page.evaluate(() => window.__appListeners.backButton());
+      await page.waitForTimeout(100);
+    }
+    assert.ok(await page.evaluate(() => window.__minimized));
+    assert.equal(await page.locator('.topbar h1').innerText(), 'Nouveautés');
+    console.log('💾 still signed in after a restart, and "back" ends up minimising the app');
   } catch (e) {
     console.error('❌', e);
     process.exitCode = 1;

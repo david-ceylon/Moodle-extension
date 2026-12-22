@@ -1,5 +1,5 @@
-// Moodle+ — traductions de l'interface : français (par défaut), anglais, hébreu (de droite à gauche).
-// Usage : t('clé', ...arguments). Une valeur peut être une chaîne ou une fonction (pluriels, variables).
+// Moodle+ — translations of the interface: French (default), English, Hebrew (right to left).
+// Usage: t('key', ...arguments). A value can be a string or a function (plurals, variables).
 
 export const LANGS = [
   { code: 'fr', label: 'Français', locale: 'fr-FR', dir: 'ltr' },
@@ -9,15 +9,15 @@ export const LANGS = [
 
 const plural = (single) => (n, one, many) => `${n} ${single(n) ? one : many}`;
 const pl = plural((n) => n === 1);
-const plFr = plural((n) => n < 2); // « 0 fichier » en français, « 0 files » en anglais
-/** « Noté il y a 3 jours », mais « Noté le 12 nov. 2026 » (voir fmtRelative : une date se termine par l'année). */
+const plFr = plural((n) => n < 2); // "0 fichier" in French, "0 files" in English
+/** "Graded 3 days ago", but "Graded on 12 Nov 2026" (see fmtRelative: a date ends with the year). */
 const on = (word) => (rel) => (/\d{4}$/.test(rel) ? word + rel : rel);
 const onFr = on('le ');
 const onEn = on('on ');
 const onHe = on('ב-');
 
 const fr = {
-  // Généralités
+  // General
   'app.tagline': 'Toutes les nouveautés de vos cours, dans une interface claire. Connectez-vous avec le compte de votre établissement.',
   'common.or': 'ou',
   'common.open': 'Ouvrir',
@@ -42,7 +42,7 @@ const fr = {
   'time.in': (d) => `Dans ${d}`,
   'dur': (d, h, m) => (d ? `${d} j${h && d < 7 ? ` ${h} h` : ''}` : h ? `${h} h${m ? ' ' + String(m).padStart(2, '0') : ''}` : `${m || 1} min`),
 
-  // Types d'activités
+  // Kinds of activities
   'mod.resource': 'Fichier', 'mod.folder': 'Dossier', 'mod.assign': 'Devoir', 'mod.quiz': 'Test', 'mod.url': 'Lien', 'mod.forum': 'Forum',
   'mod.page': 'Page', 'mod.book': 'Livre', 'mod.lesson': 'Leçon', 'mod.glossary': 'Glossaire', 'mod.wiki': 'Wiki', 'mod.choice': 'Sondage',
   'mod.feedback': 'Questionnaire', 'mod.workshop': 'Atelier', 'mod.h5pactivity': 'H5P', 'mod.scorm': 'SCORM', 'mod.bigbluebuttonbn': 'Visio',
@@ -52,7 +52,7 @@ const fr = {
   'new.feedback': 'Nouveau questionnaire', 'new.bigbluebuttonbn': 'Nouvelle visio', 'new.zoom': 'Nouvelle visio', 'new.h5pactivity': 'Nouvelle activité H5P',
   'new.other': 'Nouvelle activité',
 
-  // Connexion
+  // Sign-in
   'login.welcome': 'Bienvenue sur Moodle+',
   'login.expired': 'Session expirée',
   'login.expiredText': 'Reconnectez-vous pour recevoir les nouveautés. Vos cours et vos éléments déjà lus sont conservés.',
@@ -99,7 +99,7 @@ const fr = {
   'user.demo': 'Mode démo', 'user.connected': 'Connecté',
   'top.search': 'Rechercher…', 'top.syncing': 'Synchronisation…', 'top.synced': (rel) => `Synchro ${onFr(rel)}`, 'top.syncNow': 'Synchroniser maintenant',
 
-  // Nouveautés
+  // What's new
   'feed.filter.all': 'Tout', 'feed.filter.files': 'Fichiers & dossiers', 'feed.filter.activities': 'Activités',
   'feed.filter.announcement': 'Annonces', 'feed.filter.grade': 'Notes', 'feed.filter.notification': 'Notifications',
   'feed.newFiles': (n) => (n === 1 ? 'Nouveau fichier' : `${n} nouveaux fichiers`),
@@ -123,15 +123,16 @@ const fr = {
   'feed.emptyFilter': 'Aucun élément ne correspond à ce filtre.',
   'feed.emptyAll': 'Les prochains fichiers, dossiers, annonces et notes publiés sur Moodle apparaîtront ici.',
 
-  // Échéances
+  // Deadlines
   'dl.overdue': 'En retard', 'dl.today': 'Aujourd’hui', 'dl.tomorrow': 'Demain', 'dl.week': 'Dans les 7 jours', 'dl.later': 'Plus tard',
   'dl.none': 'Aucune échéance', 'dl.noneText': 'Aucun devoir ni test à venir. Profitez-en !',
 
-  // Cours
+  // Courses
   'courses.filter': 'Filtrer les cours…',
   'follow.title': 'Cours suivis', 'follow.choose': 'Choisir les cours suivis',
   'follow.text': 'Notifications, rappels et nouveautés seulement pour les cours suivis. Les autres restent dans « Mes cours ».',
   'follow.count': (n, total) => `${n} sur ${total} suivis`,
+  'level.title': 'Notifications de ce cours', 'level.all': 'Toutes les notifications', 'level.important': 'Annonces, notes, échéances', 'level.none': 'Aucune notification',
   'follow.on': 'Suivi', 'follow.off': 'Non suivi', 'follow.follow': 'Suivre', 'follow.all': 'Tout suivre', 'follow.none': 'Aucun',
   'courses.newBadge': (n) => `${n} nouv.`,
   'courses.progress': 'Progression',
@@ -164,11 +165,11 @@ const fr = {
   'grades.empty': 'Aucune note', 'grades.emptyText': 'Aucune note n’a encore été publiée (ou votre Moodle ne les rend pas accessibles).',
   'grades.total': (g) => `Total : ${g}`,
 
-  // Recherche
+  // Search
   'search.courses': 'Cours', 'search.activities': 'Activités', 'search.sections': 'Sections et consignes', 'search.files': 'Fichiers', 'search.announcements': 'Annonces',
   'search.placeholder': 'Cours, activités, fichiers, annonces…', 'search.esc': 'Échap', 'search.none': (q) => `Aucun résultat pour « ${q} »`,
 
-  // Réglages
+  // Settings
   'set.title': 'Réglages',
   'set.phone': '📱 Moodle+ sur le téléphone',
   'set.phoneText': 'Affiche un QR code : scannez-le avec le téléphone pour y retrouver vos cours, sans refaire la 2FA.',
@@ -189,15 +190,26 @@ const fr = {
   'set.notif.web': 'Quand l’appli est ouverte (un site web ne peut pas tourner en arrière-plan).',
   'set.notif.app': 'Tant que l’application est ouverte (même réduite).',
   'set.notif.ext': 'Même onglet fermé, tant que Chrome est ouvert.',
-  'set.notif.content': 'Nouveaux dossiers, fichiers et activités',
+  'set.notif.content': 'Nouveaux fichiers et activités',
+  'set.notif.updates': 'Fichiers modifiés',
   'set.notif.announcements': 'Annonces des enseignants',
   'set.notif.grades': 'Nouvelles notes',
-  'set.notif.reminders': 'Rappels d’échéance (24 h et 2 h avant)',
+  'set.notif.hideGrades': 'Ne pas afficher la note dans la notification',
+  'set.notif.moodle': 'Autres notifications de Moodle',
+  'set.notif.reminders': 'Rappels avant une échéance',
+  'set.before': (h) => (h >= 48 ? `${h / 24} jours` : `${h} h`),
+  'set.quiet': 'Heures calmes',
+  'set.quietText': 'Les notifications attendent la fin, sauf si une échéance tombe avant.',
+  'set.quiet.from': 'De', 'set.quiet.to': 'à',
+  'set.digest': 'Résumé une fois par jour',
+  'set.digestText': 'Les nouveautés arrivent ensemble. Les rappels d’échéance gardent leur heure.',
+  'set.digest.at': 'Vers',
   'set.notif.allow': 'Autoriser les notifications',
   'set.notif.blocked': 'Les notifications sont bloquées : autorisez-les pour Moodle+ dans les réglages du navigateur ou du téléphone.',
   'set.notif.unsupported': 'Pas de notifications ici. Sur iPhone, ajoutez d’abord Moodle+ à l’écran d’accueil (Partager → Sur l’écran d’accueil) et ouvrez-la depuis là.',
   'set.notif.test': 'Tester une notification',
   'set.notif.sent': 'Notification envoyée — regardez en haut de l’écran',
+  'set.notif.sounds': 'Pour choisir le son de chaque type de notification : paramètres Android de Moodle+, puis Notifications.',
   'set.notif.battery': 'Rien n’arrive ? Dans les paramètres Android de Moodle+, autorisez les notifications et choisissez « Batterie : sans restriction » (certains téléphones, comme Xiaomi, Samsung ou Huawei, bloquent sinon les tâches en arrière-plan).',
   'set.mcp': '🤖 Connecteur Claude (serveur MCP)',
   'set.mcpText': 'Pour votre propre serveur Moodle+ (voir server/README.md) : copiez le jeton Moodle et collez-le dans « fly secrets set MOODLE_TOKEN=… ».',
@@ -214,7 +226,7 @@ const fr = {
   'set.logoutConfirm': 'Se déconnecter ? Les données enregistrées ici (cours, éléments déjà lus) seront effacées.',
   'set.forgetConfirm': 'Oublier cet appareil ? Vos données, les fichiers ouverts depuis l’appli (pas ceux que vous avez enregistrés ailleurs) et les cookies de connexion seront effacés. La double authentification sera redemandée.',
 
-  // Annonce, application
+  // Announcement, application
   'ann.date': (date, hour) => `${date} à ${hour}`,
   'ann.empty': 'Cette annonce ne contient pas de texte.',
   'ann.partial': 'Cette annonce n’est plus dans la liste du cours : voici ce que Moodle+ en a gardé.',
@@ -235,7 +247,7 @@ const fr = {
   'toast.folderSaved': 'Dossier enregistré ✓',
   'toast.partial': (ok, failed) => `${plFr(ok, 'fichier enregistré', 'fichiers enregistrés')}, ${failed} en échec`,
 
-  // Erreurs (codes envoyés par l'ordinateur, le téléphone ou l'extension)
+  // Errors (codes sent by the computer, the phone or the extension)
   'err.cancelled': 'Connexion annulée.',
   'err.invalidToken': 'Jeton de connexion invalide reçu de Moodle.',
   'err.wsDisabled': 'Ce Moodle n’autorise pas la connexion par l’application mobile (services web désactivés).',
@@ -328,6 +340,7 @@ const en = {
   'follow.title': 'Followed courses', 'follow.choose': 'Choose followed courses',
   'follow.text': 'Notifications, reminders and updates only for followed courses. The others stay in “My courses”.',
   'follow.count': (n, total) => `${n} of ${total} followed`,
+  'level.title': 'Notifications for this course', 'level.all': 'All notifications', 'level.important': 'Announcements, grades, deadlines', 'level.none': 'No notifications',
   'follow.on': 'Following', 'follow.off': 'Not followed', 'follow.follow': 'Follow', 'follow.all': 'Follow all', 'follow.none': 'None',
   'courses.filter': 'Filter courses…', 'courses.newBadge': (n) => `${n} new`, 'courses.progress': 'Progress', 'courses.files': (n) => pl(n, 'file', 'files'),
   'courses.empty': 'No courses', 'courses.emptyText': 'Moodle returned no courses for your account.', 'courses.none': 'No course found', 'courses.noneText': 'Try another word, or the course number.',
@@ -364,8 +377,13 @@ const en = {
   'set.notif.native': 'Moodle+ checks Moodle about every 30 minutes, even when the app is closed, and lets you know.',
   'set.notif.web': 'While the app is open (a website can’t run in the background).', 'set.notif.app': 'While the application is open (even minimized).',
   'set.notif.ext': 'Even with the tab closed, while Chrome is running.',
-  'set.notif.content': 'New folders, files and activities', 'set.notif.announcements': 'Teacher announcements', 'set.notif.grades': 'New grades',
-  'set.notif.reminders': 'Deadline reminders (24 h and 2 h before)', 'set.notif.test': 'Send a test notification',
+  'set.notif.content': 'New files and activities', 'set.notif.updates': 'Changed files', 'set.notif.announcements': 'Teacher announcements', 'set.notif.grades': 'New grades',
+  'set.notif.hideGrades': 'Don’t show the grade in the notification', 'set.notif.moodle': 'Other Moodle notifications',
+  'set.notif.reminders': 'Reminders before a deadline', 'set.before': (h) => (h >= 48 ? `${h / 24} days` : `${h} h`),
+  'set.quiet': 'Quiet hours', 'set.quietText': 'Notifications wait until they end, unless a deadline comes first.', 'set.quiet.from': 'From', 'set.quiet.to': 'to',
+  'set.digest': 'Summary once a day', 'set.digestText': 'Updates arrive together. Deadline reminders keep their own time.', 'set.digest.at': 'Around',
+  'set.notif.sounds': 'To choose the sound of each kind of notification: Android settings for Moodle+, then Notifications.',
+  'set.notif.test': 'Send a test notification',
   'set.notif.allow': 'Allow notifications', 'set.notif.blocked': 'Notifications are blocked: allow them for Moodle+ in your browser or phone settings.',
   'set.notif.unsupported': 'No notifications here. On iPhone, first add Moodle+ to your home screen (Share → Add to Home Screen) and open it from there.',
   'set.notif.sent': 'Notification sent — look at the top of your screen',
@@ -475,6 +493,7 @@ const he = {
   'follow.title': 'קורסים במעקב', 'follow.choose': 'בחירת קורסים למעקב',
   'follow.text': 'התראות, תזכורות ועדכונים רק עבור הקורסים שבמעקב. השאר נשארים ב„הקורסים שלי”.',
   'follow.count': (n, total) => `${n} מתוך ${total} במעקב`,
+  'level.title': 'ההתראות של הקורס הזה', 'level.all': 'כל ההתראות', 'level.important': 'הודעות, ציונים ומועדי הגשה', 'level.none': 'בלי התראות',
   'follow.on': 'במעקב', 'follow.off': 'לא במעקב', 'follow.follow': 'הוספה למעקב', 'follow.all': 'מעקב אחרי הכול', 'follow.none': 'אף אחד',
   'courses.filter': 'סינון קורסים…', 'courses.newBadge': (n) => (n === 1 ? 'חדש' : `${n} חדשים`), 'courses.progress': 'התקדמות',
   'courses.files': (n) => (n === 1 ? 'קובץ אחד' : `${n} קבצים`),
@@ -512,8 +531,13 @@ const he = {
   'set.notif.native': '⁦Moodle+⁩ בודק את Moodle בערך כל 30 דקות, גם כשהאפליקציה סגורה, ומודיע לך.',
   'set.notif.web': 'כשהאפליקציה פתוחה (אתר אינטרנט לא יכול לרוץ ברקע).', 'set.notif.app': 'כל עוד האפליקציה פתוחה (גם ממוזערת).',
   'set.notif.ext': 'גם כשהלשונית סגורה, כל עוד Chrome פתוח.',
-  'set.notif.content': 'תיקיות, קבצים ופעילויות חדשים', 'set.notif.announcements': 'הודעות מרצים', 'set.notif.grades': 'ציונים חדשים',
-  'set.notif.reminders': 'תזכורות להגשה (24 שעות ושעתיים לפני)', 'set.notif.test': 'שליחת התראת בדיקה',
+  'set.notif.content': 'קבצים ופעילויות חדשים', 'set.notif.updates': 'קבצים שהשתנו', 'set.notif.announcements': 'הודעות מרצים', 'set.notif.grades': 'ציונים חדשים',
+  'set.notif.hideGrades': 'לא להציג את הציון בהתראה', 'set.notif.moodle': 'התראות אחרות של Moodle',
+  'set.notif.reminders': 'תזכורות לפני מועד הגשה', 'set.before': (h) => (h >= 48 ? `${h / 24} ימים` : h === 2 ? 'שעתיים' : `${h} שעות`),
+  'set.quiet': 'שעות שקטות', 'set.quietText': 'ההתראות מחכות לסיומן, אלא אם מועד הגשה חל לפני כן.', 'set.quiet.from': 'מ-', 'set.quiet.to': 'עד',
+  'set.digest': 'סיכום פעם ביום', 'set.digestText': 'העדכונים מגיעים יחד. התזכורות להגשה נשארות בזמן שלהן.', 'set.digest.at': 'בסביבות',
+  'set.notif.sounds': 'לבחירת צליל לכל סוג התראה: הגדרות האנדרואיד של ⁦Moodle+⁩, ואז „התראות”.',
+  'set.notif.test': 'שליחת התראת בדיקה',
   'set.notif.allow': 'הפעלת התראות', 'set.notif.blocked': 'ההתראות חסומות: אפשרו אותן עבור ⁦Moodle+⁩ בהגדרות הדפדפן או הטלפון.',
   'set.notif.unsupported': 'אין כאן התראות. ב-iPhone, הוסיפו קודם את ⁦Moodle+⁩ למסך הבית (שיתוף ← הוספה למסך הבית) ופתחו אותה משם.',
   'set.notif.sent': 'ההתראה נשלחה — הסתכלו בראש המסך',
@@ -568,7 +592,7 @@ export const getLang = () => current;
 export const langInfo = () => LANGS.find((l) => l.code === current) || LANGS[0];
 export const locale = () => langInfo().locale;
 
-/** Traduit une clé ; si une traduction manque, retombe sur le français, puis sur la clé elle-même. */
+/** Translates a key; if a translation is missing, falls back to French, then to the key itself. */
 export function t(key, ...args) {
   const v = DICTS[current][key] ?? fr[key];
   if (v === undefined) return key;

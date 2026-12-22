@@ -1,5 +1,5 @@
 'use strict';
-// Pont sécurisé entre l'interface (renderer) et le processus principal.
+// Secure bridge between the interface (renderer) and the main process.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);

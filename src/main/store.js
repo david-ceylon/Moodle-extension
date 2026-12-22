@@ -1,8 +1,8 @@
 'use strict';
 /**
- * Petit stockage persistant en JSON dans le dossier de données de l'application.
- * Le jeton Moodle est chiffré avec le trousseau du système (safeStorage) quand c'est possible,
- * et le fichier n'est lisible que par l'utilisateur.
+ * Small persistent JSON storage in the application's data folder.
+ * The Moodle token is encrypted with the system keychain (safeStorage) when possible,
+ * and the file is only readable by the user.
  */
 const fs = require('fs');
 const path = require('path');
@@ -18,8 +18,8 @@ class Store {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.data = saved;
     } catch (e) {
-      // Fichier abîmé : on repart de zéro, mais on en garde une copie
-      if (e.code !== 'ENOENT') try { fs.copyFileSync(this.file, this.file + '.abime'); } catch { /* illisible */ }
+      // Damaged file: start from scratch, but keep a copy of it
+      if (e.code !== 'ENOENT') try { fs.copyFileSync(this.file, this.file + '.damaged'); } catch { /* unreadable */ }
     }
   }
 
@@ -31,7 +31,7 @@ class Store {
     this.assign({ [key]: value });
   }
 
-  /** Enregistre plusieurs valeurs d'un seul coup (jamais à moitié, même si l'ordinateur s'éteint). */
+  /** Saves several values at once (never half of them, even if the computer turns off). */
   assign(values) {
     Object.assign(this.data, values);
     this._save();
@@ -47,7 +47,7 @@ class Store {
       try {
         this.set(key, { enc: true, v: this.encrypt(value) });
         return;
-      } catch { /* on retombe sur le stockage simple */ }
+      } catch { /* fall back to plain storage */ }
     }
     this.set(key, { enc: false, v: value });
   }

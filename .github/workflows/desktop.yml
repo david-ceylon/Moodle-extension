@@ -1,8 +1,8 @@
-# Construit les installateurs macOS / Linux et les publie dans « Releases ».
-# (Pas de version Windows : sur Windows, utilisez l'extension Chrome — voir extension.yml.)
-# Lancement : onglet Actions → « Application ordinateur » → Run workflow
-#             (ou automatiquement en poussant un tag, ex. : git tag v1.1.0 && git push --tags)
-name: Application ordinateur
+# Builds the macOS / Linux installers and publishes them in "Releases".
+# (No Windows version: on Windows, use the Chrome extension — see extension.yml.)
+# To run it: Actions tab → "Desktop application" → Run workflow
+#             (or automatically by pushing a tag, e.g.: git tag v1.1.0 && git push --tags)
+name: Desktop application
 
 on:
   workflow_dispatch:
@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: installateurs
+          path: installers
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
@@ -57,7 +57,7 @@ jobs:
           name: Moodle+ ${{ github.ref_type == 'tag' && github.ref_name || format('(build {0})', github.run_number) }}
           make_latest: true
           body: |
-            Téléchargez le fichier correspondant à votre ordinateur :
-            - **Mac** : `.dmg` (au premier lancement : clic droit sur l'app → *Ouvrir*)
-            - **Linux** : `.AppImage` (rendre exécutable, puis lancer)
-          files: installateurs/*
+            Download the file for your computer:
+            - **Mac**: `.dmg` (the first time: right click on the app → *Open*)
+            - **Linux**: `.AppImage` (make it executable, then run it)
+          files: installers/*
