@@ -594,10 +594,9 @@ function nextVersion() {
     const file = path.join(dir, f);
     fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').replaceAll(id, `${id}b`)));
   };
-  edit('sw.js');
-  edit('index.html');
+  for (const f of fs.readdirSync(dir, { recursive: true })) if (/\.(js|html)$/.test(f)) edit(f);
   edit('format.js', (s) => `${s}\nexport const nextOne = 'new version';\n`);
-  edit('app.js', (s) => `${s.replace("} from './format.js", "nextOne } from './format.js")}\ndocument.documentElement.dataset.test = nextOne;\n`);
+  edit('app.js', (s) => `${s.replace(" } from './format.js", ", nextOne } from './format.js")}\ndocument.documentElement.dataset.test = nextOne;\n`);
   return dir;
 }
 

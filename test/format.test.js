@@ -35,7 +35,7 @@ test('translations: same keys and same parameters everywhere, no key missing or 
     }
   }
   // Keys written in the code: 'a.b' (whole key) or 'a.b.' + variable (start of a key)
-  const code = ['app.js', 'format.js'].map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+  const code = fs.readdirSync(SRC, { recursive: true }).filter((f) => f.endsWith('.js') && f !== 'i18n.js').map((f) => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
   const used = new Set([...code.matchAll(/'([a-z]\w*(?:\.\w+)*)'/gi)].map((m) => m[1]));
   const starts = [...code.matchAll(/'((?:[a-z]\w*\.)+)' \+/gi)].map((m) => m[1]);
   assert.deepStrictEqual([...code.matchAll(/\bt\('([\w.]+)'(?! \+)/g)].map((m) => m[1]).filter((k) => !(k in DICTS.fr)), []);

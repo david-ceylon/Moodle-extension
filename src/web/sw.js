@@ -4,8 +4,8 @@
 const PREFIX = 'moodleplus-';
 const BUILD = '__BUILD__';
 const CACHE = PREFIX + BUILD;
-// Files requested with their version number (see scripts/build-web.js): they never change under that name
-const FILES = ['styles.css', 'app.js', 'web-bridge.js', 'vendor/htm-preact.js', 'shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'i18n.js', 'format.js'].map((f) => `${f}?v=${BUILD}`);
+// Files requested with their version number: they never change under that name. The list is written by scripts/build-web.js.
+const FILES = ['__FILES__'].map((f) => `${f}?v=${BUILD}`);
 const SHELL = ['./', 'index.html', ...FILES, 'manifest.webmanifest', 'icon-192.png'];
 const SLOW = 4000; // ms before showing the saved copy when the network doesn't answer
 

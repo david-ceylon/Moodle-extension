@@ -26,20 +26,31 @@ const copy = (from, to) => fs.copyFileSync(path.join(root, from), path.join(out,
 const write = (to, text) => fs.writeFileSync(path.join(out, to), text);
 const read = (from) => fs.readFileSync(path.join(root, from), 'utf8');
 /** Module: its imports carry the same number as the page (otherwise the browser would load the same file twice). */
-const copyModule = (from, to) => write(to, read(from).replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js').replace(/ from '(\.\/[^'?]+)'/g, ` from '$1${V}'`));
+const copyModule = (from, to) => write(to, read(from).replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js').replace(/ from '(\.\.?\/[^'?]+)'/g, ` from '$1${V}'`));
 
-// Modules shared with the computer, wrapped in a function to keep the page clean
-for (const f of ['moodle-client', 'sync', 'demo']) {
-  write(`shared/${f}.js`, `(function () {\n${read(`src/main/${f}.js`)}\n})();\n`);
-}
+// Classic scripts, loaded in this order before the interface. Those shared with the computer are wrapped in a function to keep the page clean.
+const SHARED = ['moodle-client', 'sync', 'demo'];
+const SCRIPTS = [...SHARED.map((f) => `shared/${f}.js`), 'shared/web-core.js', 'web-bridge.js'];
+for (const f of SHARED) write(`shared/${f}.js`, `(function () {\n${read(`src/main/${f}.js`)}\n})();\n`);
+
+// Modules of the interface: everything else in src/renderer
+const modulesIn = (dir) => fs.readdirSync(path.join(root, 'src/renderer', dir), { withFileTypes: true }).flatMap((e) => {
+  const f = path.posix.join(dir, e.name);
+  if (e.isDirectory()) return modulesIn(f);
+  return f.endsWith('.js') && !['web-bridge.js', 'web-core.js'].includes(f) ? [f] : [];
+});
+const MODULES = modulesIn('');
 
 copy('node_modules/htm/preact/standalone.module.js', 'vendor/htm-preact.js');
 copy('src/renderer/styles.css', 'styles.css');
 write('web-bridge.js', read('src/renderer/web-bridge.js').replace('__VERSION__', version));
 copy('src/renderer/web-core.js', 'shared/web-core.js');
-for (const f of ['i18n.js', 'format.js', 'app.js']) copyModule(`src/renderer/${f}`, f);
+for (const f of MODULES) {
+  fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true });
+  copyModule(`src/renderer/${f}`, f);
+}
 for (const f of fs.readdirSync(path.join(root, 'src/web'))) {
-  if (f === 'sw.js') write(f, read(`src/web/${f}`).replace('__BUILD__', build));
+  if (f === 'sw.js') write(f, read(`src/web/${f}`).replace('__BUILD__', build).replace("'__FILES__'", ['styles.css', 'vendor/htm-preact.js', ...SCRIPTS, ...MODULES].map((x) => `'${x}'`).join(', ')));
   else copy(`src/web/${f}`, f);
 }
 
@@ -59,10 +70,10 @@ ${NATIVE ? '' : `  <meta http-equiv="Content-Security-Policy" content="default-s
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>Moodle+</title>
   <link rel="stylesheet" href="styles.css${V}" />
-</head>
+${MODULES.map((f) => `  <link rel="modulepreload" href="${f}${V}" />\n`).join('')}</head>
 <body>
   <div id="app"></div>
-${['shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'web-bridge.js'].map((f) => `  <script src="${f}${V}"></script>\n`).join('')}  <script type="module" src="app.js${V}"></script>
+${SCRIPTS.map((f) => `  <script src="${f}${V}"></script>\n`).join('')}  <script type="module" src="app.js${V}"></script>
 </body>
 </html>
 `);
