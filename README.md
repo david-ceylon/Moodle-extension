@@ -38,7 +38,7 @@ L'interface est disponible en **français, anglais et hébreu** (en hébreu, ell
 
 L'extension observe la redirection finale `moodlemobile://token=…` grâce à l'API `webRequest` de Chrome, exactement comme l'appli Android. Comme la connexion se fait dans votre Chrome habituel, « se souvenir de cet appareil » pour la 2FA fonctionne. « Ouvrir dans Moodle » ouvre un onglet normal, déjà connecté.
 
-**En arrière-plan, même onglet fermé** (tant que Chrome est ouvert) : l'extension vérifie Moodle toutes les 30 minutes (réglable). Elle affiche le nombre de nouveautés **sur son icône** et envoie des **notifications** : nouveaux dossiers et fichiers, annonces, notes, et rappels d'échéance 24 h puis 2 h avant. Toucher une notification ouvre Moodle+. **« Tout télécharger »** range les fichiers dans *Téléchargements/Moodle+/<cours>/*.
+**En arrière-plan, même onglet fermé** (tant que Chrome est ouvert) : l'extension vérifie Moodle toutes les 30 minutes (réglable). Elle affiche le nombre de nouveautés **sur son icône** et envoie des **notifications** : nouveaux dossiers et fichiers, annonces, notes, et rappels d'échéance. Toucher une notification ouvre l'écran concerné. **« Tout télécharger »** range les fichiers dans *Téléchargements/Moodle+/<cours>/*.
 
 **Mettre à jour** : remplacez le contenu du dossier par la nouvelle version, puis cliquez sur ↻ sur la carte Moodle+ dans `chrome://extensions`. Vos données et votre connexion sont conservées, car l'identifiant de l'extension est fixe.
 
@@ -78,15 +78,26 @@ Environ **toutes les 30 minutes**, Android réveille une petite tâche de Moodle
 - **nouveau dossier, nouveaux fichiers, fichier mis à jour, nouvelle activité** (une notification par cours, par ex. « 3 nouveautés · INF301 ») ;
 - **annonce** d'un enseignant ;
 - **nouvelle note** ;
-- **rappels d'échéance** : quand il reste moins de 24 h, puis moins de 2 h. Un devoir déjà rendu disparaît des échéances Moodle, donc il ne déclenche plus de rappel.
+- **rappels d'échéance** : quand il reste moins de 24 h, puis moins de 2 h (au choix : 7 jours, 3 jours, 24 h, 2 h). Un devoir déjà rendu disparaît des échéances Moodle, donc il ne déclenche plus de rappel.
 
-Chaque type se règle dans **Réglages → Notifications**, avec un bouton **Tester une notification**.
+**Toucher une notification ouvre le bon écran** : l'annonce elle-même, le fichier dans son cours, les notes du cours ou les échéances.
+
+Tout se règle dans **Réglages → Notifications**, avec un bouton **Tester une notification** :
+
+- chaque type séparément : nouveaux fichiers et activités, fichiers modifiés, annonces, notes, autres notifications de Moodle, rappels ;
+- **note masquée** : la notification dit qu'une note est arrivée, sans l'afficher ;
+- **heures calmes** : rien n'arrive pendant la plage choisie (par ex. 22 h – 7 h), tout arrive après. Seule exception : le rappel d'une échéance qui tombe avant la fin (ou dans l'heure qui suit) ;
+- **résumé une fois par jour** : les nouveautés arrivent ensemble, vers l'heure choisie. Les rappels d'échéance gardent leur heure.
+
+Ce que vous avez déjà vu dans l'appli entre-temps n'est plus annoncé. Le **son de chaque type** se choisit dans *Paramètres Android → Applis → Moodle+ → Notifications*.
+
+**Par cours** : sur la page d'un cours (ou dans *Choisir les cours suivis*), choisissez *Toutes les notifications*, *Annonces, notes, échéances* ou *Aucune notification*. Dans ce dernier cas, les nouveautés du cours restent dans le fil.
 
 **Choisir les cours suivis** : *Cours → Choisir les cours suivis* (ou *Réglages → Cours suivis*, ou le bouton **Suivi / Suivre** en haut de la page d'un cours). Un cours non suivi ne donne plus ni notification, ni rappel d'échéance, ni nouveauté dans le fil. Il reste consultable, à la fin de *Mes cours*. Les nouveaux cours sont suivis d'office. Si votre session Moodle expire, une notification vous demande de vous reconnecter.
 
 > Android décide de l'heure exacte (au minimum toutes les 15 minutes, souvent un peu plus quand le téléphone dort). Sur certains téléphones (Xiaomi, Samsung, Huawei…), il faut autoriser Moodle+ à fonctionner en arrière-plan : *Paramètres → Applis → Moodle+ → Batterie → Sans restriction*.
 
-Le code de cette tâche est dans `src/runner/background.js`. Il réutilise la même logique de détection que l'appli (`src/main/sync.js`), et la tâche a été testée dans un bac à sable qui imite le moteur JavaScript d'Android (`test/runner.test.js`).
+Le code de cette tâche est dans `src/runner/background.js`. Il réutilise la même logique que l'appli (détection dans `src/main/sync.js`, notifications dans `src/main/notify.js`), et la tâche a été testée dans un bac à sable qui imite le moteur JavaScript d'Android (`test/runner.test.js`).
 
 Sur **ordinateur**, les mêmes notifications et rappels s'affichent tant que l'application est ouverte, même réduite. Sur la **web-app** (iPhone), seulement quand elle est ouverte.
 
@@ -209,11 +220,14 @@ src/
     auth.js                fenêtre de connexion SSO + 2FA et récupération du jeton
     moodle-client.js       client de l'API Web Services de Moodle
     sync.js                récupération des données + détection des nouveautés
+    notify.js              notifications : lesquelles, quand, leur texte, l'écran qu'elles ouvrent
     store.js               stockage local (jeton chiffré)
     demo.js                faux Moodle pour le mode démo
   preload.js               pont sécurisé entre l'interface et le processus principal
   renderer/                interface (Preact + htm, sans compilation), commune ordinateur + téléphone
-    index.html, app.js, styles.css
+    index.html, app.js, styles.css   page, état et navigation
+    views/                 un fichier par écran (nouveautés, échéances, cours, réglages…)
+    components.js, icons.js, tools.js, history.js, catalog.js, env.js   éléments communs aux écrans
     format.js              dates, tailles, noms de cours, sens de lecture, recherche (fonctions sans interface, testées à part)
     i18n.js                traductions (français, anglais, hébreu)
     web-core.js            stockage et synchro communs (web-app, Android, extension)
@@ -224,6 +238,8 @@ scripts/build-web.js       fabrique la web-app dans dist-web/
 test/
   sync.test.js             tests unitaires (npm test)
   robustness.test.js       pannes, coupures, sessions expirées, cours partiellement reçus…
+  notify.test.js           notifications : choix, heures calmes, résumé, rappels, écran ouvert
+  android-plugin.test.js   complément du plugin Android (canaux, texte long)
   random.test.js           scénarios tirés au hasard : rien d'oublié, de répété ni d'inventé
   format.test.js           traductions, dates, tailles, liens, recherche
   mock-moodle-server.js    faux serveur Moodle avec connexion + 2FA (code 123456)
@@ -239,6 +255,7 @@ server/                    serveur MCP pour le connecteur Claude (OAuth, outils 
 fly.toml                   déploiement du serveur MCP sur Fly.io (machine en veille automatique)
 extension/                 extension Chrome : manifeste, tâche de fond, icônes
 scripts/build-extension.js fabrique l'extension dans dist-extension/
+scripts/patch-background-runner.js   complète le plugin Android de tâche de fond (lancé par npm install)
 android/                   projet Android (Capacitor) : icônes, signature, version
 capacitor.config.json      configuration de l'appli Android (interception de moodlemobile://)
 ```
@@ -253,6 +270,8 @@ WEB_DEV=1 node scripts/build-web.js && node test/e2e-ui.js   # interface dans le
 ```
 
 Vous pouvez aussi lancer le faux Moodle à la main (`node test/mock-moodle-server.js 8099`) puis vous connecter dans l'app à `http://127.0.0.1:8099` (n'importe quel identifiant, code 2FA `123456`).
+
+Sur GitHub, le workflow **Tests** relance tout cela sur chaque branche (tests unitaires, interface, Android simulé, extension, ordinateur) et vérifie que l'appli Android se construit. Il ne publie rien.
 
 ## Données et confidentialité
 
