@@ -146,6 +146,12 @@ test('assignments: files and instructions given by the teacher', async () => {
   const news = await service.whatsNew({ since: NOW - DAY, course: 300, types: ['files'] });
   assert.deepStrictEqual([news.items[0].type, news.items[0].activity.type, news.items[0].new_files.map((f) => f.name)], ['files_added', 'assign', ['annexe.pdf']]);
 
+  // All its files are new: Moodle doesn't say whether the assignment itself existed before
+  const other = campus.contents[301][2].modules[0];
+  other.statement = [{ ...first, filename: 'consignes.pdf', timecreated: undefined, timemodified: NOW - 60 }];
+  const added = (await service.whatsNew({ since: NOW - DAY, course: 301, types: ['files'] })).items.find((i) => i.activity.id === other.id);
+  assert.deepStrictEqual([added.type, added.new_files.map((f) => f.name)], ['activity_added_or_edited', ['consignes.pdf']]);
+
   down.match = (fn) => fn === 'mod_assign_get_assignments';
   assert.strictEqual((await homework()).files.length, 2, 'kept while Moodle does not answer');
   assert.match(service.warning(), /did not answer for: files attached to assignments\./);

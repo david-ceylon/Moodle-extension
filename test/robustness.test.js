@@ -440,9 +440,10 @@ test('noms de cours : code retiré, sauf si deux cours portent le même nom', ()
     { fullname: '999999.7.8901 - Analyse', shortname: '' },
     { fullname: '2024 - Projet', shortname: 'PRJ' },
     { fullname: 'Algorithmique', shortname: 'INF301' },
+    { fullname: 'Botanique', shortname: '654321-2' }, // un numéro ne dit pas de quel cours il s'agit
   ]);
-  assert.deepStrictEqual(names.map((c) => c.title), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', '2024 - Projet', 'Algorithmique']);
-  assert.deepStrictEqual(names.map((c) => c.tag), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', 'PRJ', 'INF301']);
+  assert.deepStrictEqual(names.map((c) => c.title), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', '2024 - Projet', 'Algorithmique', 'Botanique']);
+  assert.deepStrictEqual(names.map((c) => c.tag), ['Analyse (123456.7.8901)', 'Analyse (999999.7.8901)', 'PRJ', 'INF301', 'Botanique']);
 });
 
 test('sous-sections (Moodle 4.5) : affichées sous leur section, pas à la fin', async () => {

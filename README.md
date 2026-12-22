@@ -123,7 +123,6 @@ Le workflow **Extension Chrome** reconstruit l'extension à chaque modification 
 
 Il n'y a pas de version Windows : sur Windows, utilisez l'extension Chrome.
 
-
 1. Sur GitHub, onglet **Actions** → **Application ordinateur** → **Run workflow**.
 2. Après environ 10 minutes, les installateurs sont dans **Releases** (colonne de droite de la page du dépôt) : `.dmg` pour Mac, `.AppImage` pour Linux.
 3. L'application n'est pas signée (une signature coûte environ 100 €/an), donc au premier lancement :

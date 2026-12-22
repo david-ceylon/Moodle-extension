@@ -978,10 +978,10 @@ function CourseView({ course, ctx, state, route, counts }) {
   const deadlines = (state.data.deadlines || []).filter((d) => d.courseId === course.id && d.time > nowS() - 2 * DAY).sort((a, b) => a.time - b.time);
   const toggle = (id) => { const next = new Set(collapsed); if (!next.delete(id)) next.add(id); setCollapsed(next); };
   const tabs = [
-    ['content', t('course.tab.content'), 'layers', 0],
-    ['files', t('course.tab.files'), 'files', files.length],
-    ['announcements', t('course.tab.announcements'), 'megaphone', course.announcements.length],
-    ['grades', t('course.tab.grades'), 'award', course.grades.length],
+    ['content', t('course.tab.content'), 'layers', 0, course.sections.some((s) => s.modules.some((m) => counts.newModules.has(m.id)))],
+    ['files', t('course.tab.files'), 'files', files.length, files.some(({ f, m }) => counts.newFiles.has(`${m.id}:${f.path}`))],
+    ['announcements', t('course.tab.announcements'), 'megaphone', course.announcements.length, course.announcements.some((a) => counts.newAnnouncements.has(a.id))],
+    ['grades', t('course.tab.grades'), 'award', course.grades.length, course.grades.some((g) => counts.newGrades.has(`${course.id}:${g.id}`))],
   ];
 
   return html`
@@ -1006,7 +1006,7 @@ function CourseView({ course, ctx, state, route, counts }) {
       ${deadlines.length > 0 && html`<div class="deadline-strip" style=${{ marginBottom: '18px' }}>${deadlines.map((d) => html`<${DeadlineCard} key=${d.id} d=${d} ctx=${ctx} />`)}</div>`}
 
       <div class="tabs" role="tablist">
-        ${tabs.map(([k, l, i, n]) => html`<button role="tab" aria-selected=${tab === k} class=${'tab' + (tab === k ? ' active' : '')} onClick=${() => ctx.replace({ view: 'course', courseId: course.id, tab: k })}><${Icon} name=${i} cls="sm" /> ${l} ${n ? html`<span class="badge soft">${n}</span>` : null}</button>`)}
+        ${tabs.map(([k, l, i, n, fresh]) => html`<button role="tab" aria-selected=${tab === k} class=${'tab' + (tab === k ? ' active' : '')} onClick=${() => ctx.replace({ view: 'course', courseId: course.id, tab: k })}><${Icon} name=${i} cls="sm" /> ${l} ${n ? html`<span class="badge soft">${n}</span>` : null}${fresh && html`<span class="dot new" title=${t('common.new')}></span>`}</button>`)}
       </div>
 
       ${tab === 'content' && (sections.length ? html`
@@ -1049,7 +1049,7 @@ function CourseView({ course, ctx, state, route, counts }) {
             <div key=${a.id} class="card feed-item clickable" style=${{ '--c': color }} ...${press(() => ctx.showAnnouncement(course.id, a.id))}>
               <div class="feed-icon"><${Icon} name="megaphone" /></div>
               <div class="grow">
-                <div class="feed-head"><b class="feed-verb"><bdi>${a.author}</bdi></b><span class="faint nowrap">${fmtRelative(a.time)}</span></div>
+                <div class="feed-head"><b class="feed-verb"><bdi>${a.author}</bdi></b>${counts.newAnnouncements.has(a.id) && html`<span class="pill new">${t('common.new')}</span>`}<span class="faint nowrap">${fmtRelative(a.time)}</span></div>
                 <h3 class="feed-title" dir="auto">${a.subject}</h3>
                 ${a.message && html`<p class="feed-text" dir="auto">${preview(a.message)}</p>`}
                 ${a.attachments?.length > 0 && html`<div class="row small muted" style=${{ marginTop: '6px' }}><${Icon} name="files" cls="sm" /> ${t('courses.files', a.attachments.length)}</div>`}
@@ -1058,12 +1058,20 @@ function CourseView({ course, ctx, state, route, counts }) {
             <button key=${`forum${id}`} class="btn" onClick=${() => ctx.openInMoodle(`${ctx.siteUrl}/mod/forum/view.php?f=${id}`)}><${Icon} name="external" cls="sm" /> ${t('course.olderNews')}</button>`))
         : html`<${EmptyPart} course=${course} part="A" icon="megaphone" title=${t('course.noAnnouncements')} text=${t('course.noAnnouncementsText')} />`)}
 
-      ${tab === 'grades' && html`<${GradesList} course=${course} ctx=${ctx} />`}
+      ${tab === 'grades' && html`<${CourseGrades} course=${course} ctx=${ctx} counts=${counts} />`}
     </div>`;
 }
 
+/** Notes d'un cours : tout y est écrit, elles comptent donc comme lues (« Nouveau » reste affiché le temps de la visite). */
+function CourseGrades({ course, ctx, counts }) {
+  const fresh = useRef(new Set());
+  counts.newGrades.forEach((k) => fresh.current.add(k));
+  useEffect(() => ctx.markGradesRead(course.id), [counts.newGrades]);
+  return html`<${GradesList} course=${course} ctx=${ctx} fresh=${fresh.current} />`;
+}
+
 /** Le commentaire est donné sans ses liens, et la copie corrigée n'est que sur Moodle : un bouton mène à l'activité. */
-function GradesList({ course, ctx }) {
+function GradesList({ course, ctx, fresh }) {
   const url = new Map(course.sections.flatMap((s) => s.modules).map((m) => [m.id, m.url]));
   if (!course.grades.length) return html`<${EmptyPart} course=${course} part="G" icon="award" title=${t('grades.none')} text=${t('grades.noneText')} />`;
   return html`
@@ -1072,7 +1080,7 @@ function GradesList({ course, ctx }) {
         <div class="grade-row" key=${g.id}>
           <div class="mod-icon" style=${{ background: 'var(--ok-soft)', color: 'var(--ok)' }}><${Icon} name="award" /></div>
           <div class="grow">
-            <div class="deadline-name" dir="auto">${g.name}</div>
+            <div class="row"><div class="deadline-name" dir="auto">${g.name}</div>${fresh.has(`${course.id}:${g.id}`) && html`<span class="pill new">${t('common.new')}</span>`}</div>
             <div class="faint small"><${Meta} items=${[g.time ? t('grades.graded', fmtRelative(g.time)) : '', g.percentage && g.percentage !== '-' ? g.percentage.replace(/\s+%/, '\u00a0%') : '']} /></div>
             ${g.feedback && html`<div class="muted small feedback align" dir="auto">💬 ${preview(g.feedback)}</div>`}
           </div>
@@ -1111,7 +1119,7 @@ function FilesView({ ctx, counts }) {
     </div>`;
 }
 
-function GradesView({ ctx }) {
+function GradesView({ ctx, counts }) {
   // Les cours qui ont reçu une note le plus récemment d'abord
   const last = (c) => c.grades.reduce((max, g) => Math.max(max, g.time || 0), 0);
   const courses = ctx.courses.filter((c) => c.grades.length || c.courseGrade).sort((a, b) => last(b) - last(a));
@@ -1124,7 +1132,7 @@ function GradesView({ ctx }) {
             <span class="dot" style=${{ background: ctx.color(c.id) }}></span><h2 class="clamp" dir="auto" title=${c.fullname}>${courseName(c)}</h2>
             ${c.courseGrade && html`<span class="pill" style=${{ marginInlineStart: 'auto' }}>${t('grades.total', isolate(c.courseGrade))}</span>`}
           </div>
-          ${c.grades.length > 0 && html`<${GradesList} course=${c} ctx=${ctx} />`}
+          ${c.grades.length > 0 && html`<${GradesList} course=${c} ctx=${ctx} fresh=${counts.newGrades} />`}
         </div>`)}
     </div>`;
 }
@@ -1481,12 +1489,16 @@ function App() {
     const byCourse = {};
     const newModules = new Set();
     const newFiles = new Set(); // seulement les fichiers ajoutés ou modifiés, pas tout le dossier qui les contient
+    const newAnnouncements = new Set();
+    const newGrades = new Set(); // « cours:note »
     for (const i of unread) {
       if (i.courseId) byCourse[i.courseId] = (byCourse[i.courseId] || 0) + 1;
       if (i.moduleId && i.type !== 'grade') newModules.add(i.moduleId);
       for (const f of i.files || []) newFiles.add(`${i.moduleId}:${f.path}`);
+      if (i.type === 'announcement') newAnnouncements.add(i.announcementId);
+      if (i.type === 'grade') newGrades.add(i.id.split(':').slice(1, 3).join(':')); // g:<cours>:<note>:…
     }
-    return { unread: unread.length, byCourse, newModules, newFiles };
+    return { unread: unread.length, byCourse, newModules, newFiles, newAnnouncements, newGrades };
   }, [feed]);
   const now = nowS();
   const due = (days) => (data?.deadlines || []).filter((d) => d.time > now && d.time < now + days * DAY).length;
@@ -1499,6 +1511,10 @@ function App() {
 
   // ---------- Actions ----------
   const setFeed = (f) => { if (f) setState((s) => ({ ...s, feed: f })); };
+  const readWhere = (test) => {
+    const ids = (live.current.state?.feed || []).filter((i) => !i.read && test(i)).map((i) => i.id);
+    if (ids.length) ctx.markRead(ids);
+  };
   const ctx = {
     courses,
     course: (id) => byId.get(id),
@@ -1519,10 +1535,8 @@ function App() {
     }),
     markRead: async (ids) => setFeed(await attempt(() => api.markRead(ids))),
     markUnread: async (id) => setFeed(await attempt(() => api.markUnread(id))),
-    markModuleRead: (moduleId) => {
-      const ids = (live.current.state?.feed || []).filter((i) => i.moduleId === moduleId && !i.read && i.type !== 'grade').map((i) => i.id);
-      if (ids.length) ctx.markRead(ids);
-    },
+    markModuleRead: (moduleId) => readWhere((i) => i.moduleId === moduleId && i.type !== 'grade'),
+    markGradesRead: (courseId) => readWhere((i) => i.courseId === courseId && i.type === 'grade'),
     showAnnouncement: (courseId, id, item) => {
       const known = item || (live.current.state?.feed || []).find((i) => i.type === 'announcement' && i.announcementId === id);
       setOverlay({ type: 'announcement', courseId, id, item: known });

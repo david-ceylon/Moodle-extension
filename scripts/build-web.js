@@ -14,6 +14,9 @@ const { version } = require(path.join(root, 'package.json'));
 // NATIVE=1 : version embarquée dans l'appli Android (Capacitor injecte ses propres scripts,
 // incompatibles avec la politique de sécurité stricte de la version web).
 const NATIVE = !!process.env.NATIVE;
+// Web-app : chaque fichier est demandé avec le numéro de sa version (« app.js?v=… »). Après une mise à jour, une page ne peut
+// donc pas mélanger anciens et nouveaux fichiers (réseau lent, cache du navigateur), ce qui la laisserait blanche.
+const V = NATIVE || process.env.EXTENSION ? '' : `?v=${build}`;
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'vendor'), { recursive: true });
@@ -21,22 +24,22 @@ fs.mkdirSync(path.join(out, 'shared'), { recursive: true });
 
 const copy = (from, to) => fs.copyFileSync(path.join(root, from), path.join(out, to));
 const write = (to, text) => fs.writeFileSync(path.join(out, to), text);
+const read = (from) => fs.readFileSync(path.join(root, from), 'utf8');
+/** Module : ses imports portent le même numéro que la page (sinon le navigateur chargerait deux fois le même fichier). */
+const copyModule = (from, to) => write(to, read(from).replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js').replace(/ from '(\.\/[^'?]+)'/g, ` from '$1${V}'`));
 
 // Modules partagés avec l'ordinateur, isolés dans une fonction pour ne pas polluer la page
 for (const f of ['moodle-client', 'sync', 'demo']) {
-  const src = fs.readFileSync(path.join(root, 'src/main', f + '.js'), 'utf8');
-  write(`shared/${f}.js`, `(function () {\n${src}\n})();\n`);
+  write(`shared/${f}.js`, `(function () {\n${read(`src/main/${f}.js`)}\n})();\n`);
 }
 
 copy('node_modules/htm/preact/standalone.module.js', 'vendor/htm-preact.js');
 copy('src/renderer/styles.css', 'styles.css');
-write('web-bridge.js', fs.readFileSync(path.join(root, 'src/renderer/web-bridge.js'), 'utf8').replace('__VERSION__', version));
-copy('src/renderer/i18n.js', 'i18n.js');
-copy('src/renderer/format.js', 'format.js');
+write('web-bridge.js', read('src/renderer/web-bridge.js').replace('__VERSION__', version));
 copy('src/renderer/web-core.js', 'shared/web-core.js');
-write('app.js', fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8').replace('../../node_modules/htm/preact/standalone.module.js', './vendor/htm-preact.js'));
+for (const f of ['i18n.js', 'format.js', 'app.js']) copyModule(`src/renderer/${f}`, f);
 for (const f of fs.readdirSync(path.join(root, 'src/web'))) {
-  if (f === 'sw.js') write(f, fs.readFileSync(path.join(root, 'src/web', f), 'utf8').replace('__BUILD__', build));
+  if (f === 'sw.js') write(f, read(`src/web/${f}`).replace('__BUILD__', build));
   else copy(`src/web/${f}`, f);
 }
 
@@ -55,16 +58,11 @@ ${NATIVE ? '' : `  <meta http-equiv="Content-Security-Policy" content="default-s
   <link rel="icon" href="icon-192.png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>Moodle+</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css${V}" />
 </head>
 <body>
   <div id="app"></div>
-  <script src="shared/moodle-client.js"></script>
-  <script src="shared/sync.js"></script>
-  <script src="shared/demo.js"></script>
-  <script src="shared/web-core.js"></script>
-  <script src="web-bridge.js"></script>
-  <script type="module" src="app.js"></script>
+${['shared/moodle-client.js', 'shared/sync.js', 'shared/demo.js', 'shared/web-core.js', 'web-bridge.js'].map((f) => `  <script src="${f}${V}"></script>\n`).join('')}  <script type="module" src="app.js${V}"></script>
 </body>
 </html>
 `);

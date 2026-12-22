@@ -334,9 +334,10 @@ class MoodleService {
           if (!touched && change.names.every((n) => n === 'discussions') && want.has('announcements') && news.some((a) => a.moduleId === m.id)) continue;
           const isFileModule = m.modname === 'resource' || m.modname === 'folder';
           if (!want.has(isFileModule ? 'files' : 'activities') && !(touched && want.has('files'))) continue;
-          let type = 'activity_added_or_edited';
-          if (newFiles.length) type = newFiles.length < real.length ? 'files_added' : isFileModule ? 'new_files' : 'new_activity';
-          else if (changedFiles.length) type = 'files_updated';
+          let type = 'activity_added_or_edited'; // also when all its files are new: Moodle doesn't say if the activity itself existed before
+          if (newFiles.length && newFiles.length < real.length) type = 'files_added';
+          else if (newFiles.length && isFileModule) type = 'new_files';
+          else if (!newFiles.length && changedFiles.length) type = 'files_updated';
           add(Math.max(change ? change.time : 0, ...newFiles.map((f) => f.created), ...changedFiles.map((f) => f.time)), {
             type,
             course: ref,

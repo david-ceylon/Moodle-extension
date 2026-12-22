@@ -333,7 +333,8 @@ function nameCourses(courses) {
     const { code, title } = parts[i];
     const twin = seen.get(title) > 1;
     c.title = twin && code ? `${title} (${code})` : title;
-    c.tag = c.shortname && c.shortname.length <= 16 ? c.shortname : c.title;
+    // Un nom court fait seulement de chiffres (« 123456-7 ») ne dit pas de quel cours il s'agit
+    c.tag = c.shortname && c.shortname.length <= 16 && /[^\d\s.,:/_-]/.test(c.shortname) ? c.shortname : c.title;
   });
   return courses;
 }

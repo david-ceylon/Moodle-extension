@@ -8,6 +8,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 const mock = require('./mock-moodle-server');
@@ -203,6 +204,33 @@ test('annonce : liens cliquables, fermeture, sélection de texte', {}, async ({ 
   await page.waitForSelector('.feed-item');
 });
 
+test('cours : les onglets disent où sont les nouveautés, et les notes regardées comptent comme lues', {}, async ({ page }) => {
+  const course = page.locator('.course-nav .nav-item:has-text("תולדות המפות")').first();
+  const dots = () => page.locator('.tab').evaluateAll((tabs) => tabs.map((el) => !!el.querySelector('.dot.new')));
+  const badge = async () => Number(await course.locator('.badge').textContent());
+  await course.click();
+  assert.deepEqual(await dots(), [true, true, true, true]);
+  const before = await badge();
+  await page.click('.tab:has-text("Notes")');
+  await page.waitForFunction(() => !document.querySelector('.tab.active .dot'));
+  assert.equal(await page.locator('.grade-row .pill.new').count(), 2, 'encore signalées le temps de la visite');
+  assert.equal(await badge(), before - 2);
+  await page.click('.tab:has-text("Annonces")');
+  assert.equal(await page.locator('.grade-row').count(), 0);
+  assert.equal(await page.locator('.feed-item').count(), 4);
+  assert.equal(await page.locator('.feed-item .pill.new').count(), 3, 'la plus ancienne n’est pas une nouveauté');
+  await page.locator('.feed-item:has(.pill.new)').first().click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.feed-item .pill.new').count(), 2);
+  assert.equal(await badge(), before - 3);
+  await page.click('.tab:has-text("Notes")');
+  assert.equal(await page.locator('.grade-row').count(), 2);
+  assert.equal(await page.locator('.grade-row .pill.new').count(), 0);
+  await page.reload();
+  await page.waitForSelector('.course-hero');
+  assert.equal(await badge(), before - 3, 'enregistré');
+});
+
 test('annonces plus anciennes et activité notée : un bouton les ouvre dans Moodle', {}, async ({ page, campus, opened, origin }) => {
   const news = campus.discussions[900]; // Moodle n'en donne que 15 à la fois
   while (news.length < 15) news.push({ ...news[0], discussion: 90000 + news.length, subject: `Annonce ${news.length}` });
@@ -370,6 +398,30 @@ test('hors connexion : l’appli s’ouvre, et les autres sites de la même adre
   await page.waitForSelector('.course-hero');
 });
 
+test('mise à jour de l’appli pendant que le réseau est lent : jamais un mélange d’anciens et de nouveaux fichiers', {}, async ({ context, link }) => {
+  const site = { dir: WEB };
+  const server = await serveWeb(site);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(`http://localhost:${server.address().port}/${link.slice(link.indexOf('#'))}`);
+    await page.waitForSelector('.feed-item');
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    // Nouvelle version : app.js utilise une fonction ajoutée dans format.js, et ce fichier met longtemps à arriver
+    site.dir = nextVersion();
+    site.slow = 'format.js';
+    await page.reload();
+    await page.waitForSelector('.feed-item').catch(() => {});
+    assert.deepEqual(errors, []);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.test), 'nouvelle version');
+  } finally {
+    server.close();
+    if (site.dir !== WEB) fs.rmSync(site.dir, { recursive: true, force: true });
+  }
+});
+
 test('panne de Moodle : signalée, données gardées, « Réessayer »', {}, async ({ page, server }) => {
   server.down = true;
   await page.click('button[title="Synchroniser maintenant"]');
@@ -479,14 +531,32 @@ test('déconnexion : confirmée, et rien ne reste', {}, async ({ page }) => {
 
 // ---------------------------------------------------------------------------
 
-function serveWeb() {
-  const server = http.createServer((req, res) => {
-    const file = path.join(WEB, path.normalize(decodeURIComponent(req.url.split(/[?#]/)[0])).replace(/\/$/, '/index.html'));
-    if (!file.startsWith(WEB) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+/** Sert le dossier `site.dir` ; le fichier `site.slow` met 6 secondes à arriver. */
+function serveWeb(site = { dir: WEB }) {
+  const server = http.createServer(async (req, res) => {
+    const file = path.join(site.dir, path.normalize(decodeURIComponent(req.url.split(/[?#]/)[0])).replace(/\/$/, '/index.html'));
+    if (!file.startsWith(site.dir) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    if (site.slow === path.basename(file)) await new Promise((r) => { setTimeout(r, 6000); });
     res.writeHead(200, { 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream' });
     return res.end(fs.readFileSync(file));
   });
   return new Promise((r) => { server.listen(0, '127.0.0.1', () => r(server)); });
+}
+
+/** Copie de la web-app, comme si une version suivante venait d'être publiée. */
+function nextVersion() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moodleplus-web-'));
+  fs.cpSync(WEB, dir, { recursive: true });
+  const id = /'([a-z0-9]{8,})'/.exec(fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'))[1];
+  const edit = (f, change = (s) => s) => {
+    const file = path.join(dir, f);
+    fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').replaceAll(id, `${id}b`)));
+  };
+  edit('sw.js');
+  edit('index.html');
+  edit('format.js', (s) => `${s}\nexport const suivante = 'nouvelle version';\n`);
+  edit('app.js', (s) => `${s.replace("} from './format.js", "suivante } from './format.js")}\ndocument.documentElement.dataset.test = suivante;\n`);
+  return dir;
 }
 
 /** Un test : son propre faux Moodle et son propre navigateur vierge. */
