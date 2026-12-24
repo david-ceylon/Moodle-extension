@@ -114,6 +114,7 @@ final class BulkDownload {
             if (taken.contains(key(path))) continue;
             Long running = active.get(key(path));
             File file = new File(downloads, path);
+            if (running == null && extension.isEmpty() && savedWithExtension(file, item.size)) return null;
             boolean exists = running == null && file.exists();
             if (exists && (item.size <= 0 || file.length() != item.size)) continue;
             taken.add(key(path));
@@ -127,6 +128,14 @@ final class BulkDownload {
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE) // only while it downloads: not one per finished file
             );
         }
+    }
+
+    /** Android adds the extension that a name lacks ("notes" → "notes.pdf"). */
+    private static boolean savedWithExtension(File file, long size) {
+        File[] found = file.getParentFile().listFiles((dir, name) -> name.startsWith(file.getName() + ".") && name.indexOf('.', file.getName().length() + 1) < 0);
+        if (found == null || size <= 0) return false;
+        for (File f : found) if (f.length() == size) return true;
+        return false;
     }
 
     /** The storage of Android ignores case. */

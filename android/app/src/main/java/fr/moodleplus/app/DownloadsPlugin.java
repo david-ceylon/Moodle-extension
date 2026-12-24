@@ -19,7 +19,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** "Download all" for the interface (see saveMany in web-bridge.js). */
-@CapacitorPlugin(name = "Downloads", permissions = @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }))
+@CapacitorPlugin(
+    name = "Downloads",
+    permissions = @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE })
+)
 public class DownloadsPlugin extends Plugin {
 
     private final ExecutorService worker = Executors.newCachedThreadPool();

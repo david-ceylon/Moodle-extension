@@ -41,7 +41,9 @@ public class DownloadsTest {
     public void start() throws Exception {
         moodle = new FakeMoodle();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(context.getPackageName(), Manifest.permission.WRITE_EXTERNAL_STORAGE);
+            for (String permission : new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE }) {
+                InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(context.getPackageName(), permission);
+            }
         }
     }
 
@@ -76,6 +78,7 @@ public class DownloadsTest {
     @Test
     public void wholeCourse() throws Exception {
         String[] names = { "הרצאה 1 – מבוא.pdf", "C# 100% + more.pdf", "שבוע 2/תרגיל.pdf", "Week 3/Sub folder/notes.pdf", "no extension", "a.b/c" };
+        String[] saved = { names[0], names[1], names[2], names[3], "no extension.pdf", "a.b/c.pdf" }; // Android completes the names
         List<BulkDownload.Item> items = new ArrayList<>();
         for (int i = 0; i < names.length; i++) items.add(item(i, names[i], 1000 + i));
         for (int i = names.length; i < 130; i++) items.add(item(i, "Files/file " + i + ".pdf", 20000 + i));
@@ -87,7 +90,7 @@ public class DownloadsTest {
         BulkDownload.Result r = new BulkDownload(context).run(folder, items, (done, total) -> progress.add(done));
         assertCounts(131, 2, r);
         assertEquals(Integer.valueOf(items.size()), progress.get(progress.size() - 1));
-        for (int i = 0; i < names.length; i++) assertContent(i, 1000 + i, names[i]);
+        for (int i = 0; i < names.length; i++) assertContent(i, 1000 + i, saved[i]);
         for (int i = names.length; i < 130; i++) assertContent(i, 20000 + i, "Files/file " + i + ".pdf");
         assertContent(130, 6_000_000, "Files/big.pdf");
         assertFalse(new File(directory, "missing.pdf").exists());
