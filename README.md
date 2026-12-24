@@ -71,6 +71,10 @@ https://github.com/david-ceylon/Moodle-extension/releases/download/android/Moodl
 
 C'est exactement le mécanisme de l'appli officielle Moodle : un navigateur intégré à l'appli intercepte la redirection finale `moodlemobile://token=…`. Il n'y a **aucun serveur intermédiaire** : votre mot de passe va directement de votre téléphone à votre établissement.
 
+### ⬇️ Tout télécharger
+
+Sur la page d'un cours, onglet **Fichiers**, le bouton **Tout télécharger** enregistre tous les fichiers dans **Téléchargements/Moodle+/nom du cours**, avec les dossiers de Moodle. Android s'en charge : le téléchargement continue si vous quittez l'appli ou si le réseau coupe un moment. Un fichier déjà là n'est pas repris, et rien n'est jamais remplacé (`notes (2).pdf`).
+
 ### 🔔 Notifications en arrière-plan (même appli fermée)
 
 Environ **toutes les 30 minutes**, Android réveille une petite tâche de Moodle+. Elle interroge Moodle, compare avec ce qu'elle connaissait déjà et vous prévient :
