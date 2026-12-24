@@ -6,9 +6,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.Manifest;
+import android.app.DownloadManager;
 import android.content.Context;
+import android.database.Cursor;
 import android.os.Build;
 import android.os.Environment;
+import android.util.Log;
 import android.webkit.WebView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -17,6 +20,7 @@ import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -101,9 +105,9 @@ public class DownloadsTest {
         assertFalse("an error of Moodle isn't kept as a file", new File(directory, "refused.pdf").exists());
 
         // Again: nothing is downloaded twice
-        int before = moodle.requests.get();
+        int before = moodle.requests.size();
         assertCounts(131, 0, run(items.subList(0, 131)));
-        assertEquals(before, moodle.requests.get());
+        assertEquals(before, moodle.requests.size());
     }
 
     @Test
@@ -120,16 +124,35 @@ public class DownloadsTest {
     @Test
     public void touchedTwice() throws Exception {
         moodle.delayMs = 3000;
-        List<BulkDownload.Item> items = new ArrayList<>();
-        for (int i = 0; i < 3; i++) items.add(item(i, i + ".pdf", 100));
         ExecutorService threads = Executors.newFixedThreadPool(2);
-        Future<BulkDownload.Result> first = threads.submit(() -> run(items));
-        Future<BulkDownload.Result> second = threads.submit(() -> run(items));
-        assertCounts(3, 0, first.get());
-        assertCounts(3, 0, second.get());
+        for (int round = 0; round < 4; round++) {
+            String week = "Week " + round;
+            List<BulkDownload.Item> items = new ArrayList<>();
+            for (int i = 0; i < 3; i++) items.add(item(i, week + "/" + i + ".pdf", 100));
+            moodle.requests.clear();
+            Future<BulkDownload.Result> first = threads.submit(() -> run(items));
+            Future<BulkDownload.Result> second = threads.submit(() -> run(items));
+            assertCounts(3, 0, first.get());
+            assertCounts(3, 0, second.get());
+            String[] files = new File(directory, week).list();
+            Arrays.sort(files);
+            // Requests aren't the criterion: Android may start one of its downloads again (network that changes…)
+            String details = Arrays.toString(files) + ", " + downloads(folder + "/" + week) + " downloads, requests " + moodle.requests;
+            Log.i("MoodleTest", details);
+            assertArrayEquals(details, new String[] { "0.pdf", "1.pdf", "2.pdf" }, files);
+            assertEquals(details, 3, downloads(folder + "/" + week));
+        }
         threads.shutdown();
-        assertEquals(3, directory.list().length);
-        assertEquals(3, moodle.requests.get());
+    }
+
+    /** Number of downloads given to Android for a folder. */
+    private int downloads(String path) {
+        DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        int n = 0;
+        try (Cursor c = manager.query(new DownloadManager.Query())) {
+            while (c.moveToNext()) if (c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_DESCRIPTION)).startsWith(path + "/")) n++;
+        }
+        return n;
     }
 
     @Test

@@ -9,14 +9,15 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Local web server: /file/<n>?size=<bytes>, /missing (404) and /refused (error in JSON, like Moodle). */
 final class FakeMoodle implements Closeable {
 
-    final AtomicInteger requests = new AtomicInteger();
+    final List<String> requests = new CopyOnWriteArrayList<>();
     volatile long delayMs = 0;
     private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -50,7 +51,7 @@ final class FakeMoodle implements Closeable {
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
             String path = in.readLine().split(" ")[1];
             for (String line = in.readLine(); line != null && !line.isEmpty(); ) line = in.readLine();
-            requests.incrementAndGet();
+            requests.add(path);
             Thread.sleep(delayMs);
             if (path.startsWith("/file/")) {
                 String[] parts = path.substring(6).split("\\?size=");

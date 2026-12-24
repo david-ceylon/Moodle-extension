@@ -121,7 +121,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           working-directory: android
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon; code=$?; adb logcat -d -v time -s MoodleTest DownloadManager | tail -n 150; exit $code
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
