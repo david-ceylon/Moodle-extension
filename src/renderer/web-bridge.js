@@ -34,6 +34,7 @@
   // ⚠️ The background task is called "CapacitorBackgroundRunner", not "BackgroundRunner".
   const PLUGIN_RUNNER = 'CapacitorBackgroundRunner';
   const PLUGIN_APP = 'App';
+  const PLUGIN_DOWNLOADS = 'Downloads'; // ours: DownloadsPlugin.java
 
   const SMALL = {
     fr: { demoFile: 'Mode démonstration : les fichiers ne sont pas réels.', cancel: 'Annuler', close: 'Fermer', badLink: 'Ce lien de connexion n’est pas valide. Affichez-en un nouveau sur l’ordinateur.', replace: (from, to) => `Remplacer le compte actuel (${from}) par celui de ${to} ?` },
@@ -116,6 +117,16 @@
     const C = window.Capacitor;
     if (!C) return null;
     return (C.Plugins && C.Plugins[name]) || (C.registerPlugin ? C.registerPlugin(name) : null);
+  }
+
+  /** Android: the plugin that downloads many files at once. */
+  let downloadsPlugin = null;
+  function downloads() {
+    if (!downloadsPlugin) {
+      downloadsPlugin = nativePlugin(PLUGIN_DOWNLOADS);
+      downloadsPlugin.addListener('progress', (p) => emit('files:progress', p));
+    }
+    return downloadsPlugin;
   }
 
   /** Sends an event to the background task. `strict`: throws the error instead of ignoring it. */
@@ -718,17 +729,25 @@
         throw e;
       }
     },
-    /** Extension: everything goes to Downloads/Moodle+/<course or folder>/. A file that fails doesn't stop the others. */
-    saveMany: async ({ files, folderName }) => {
-      if (!IS_EXT) throw new Error('[bulkDesktop] Downloading everything at once is not available here.');
+    /**
+     * Extension and Android: everything goes to Downloads/Moodle+/<course or folder>/. A file that fails doesn't stop the others.
+     * Android also sends 'files:progress' events { id, done, total }.
+     */
+    saveMany: async ({ files, folderName, id }) => {
+      if (IS_WEB) throw new Error('[bulkDesktop] Downloading everything at once is not available here.');
       if (isDemo()) return demoNotice();
       await client.call('core_webservice_get_site_info'); // expired session: a clear error rather than unreadable files
       const list = planFiles(files.filter((f) => client.isSiteFile(f.url)));
+      const folder = `Moodle+/${safeName(folderName, 'Moodle')}`;
+      if (IS_NATIVE) {
+        const r = await downloads().save({ id, folder, files: list.map((f) => ({ url: fileAddress(f.url, { download: true }), path: f.path, size: f.size || 0 })) });
+        return { ...r, folder };
+      }
       let failed = 0;
       let lastError = null;
       for (const f of list) {
         try {
-          await chrome.downloads.download({ url: fileAddress(f.url, { download: true }), filename: `Moodle+/${safeName(folderName, 'Moodle')}/${f.path}`, conflictAction: 'uniquify' });
+          await chrome.downloads.download({ url: fileAddress(f.url, { download: true }), filename: `${folder}/${f.path}`, conflictAction: 'uniquify' });
         } catch (e) {
           failed++;
           lastError = e;

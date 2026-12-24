@@ -1,7 +1,7 @@
 {
   "name": "moodle-plus",
   "productName": "Moodle+",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Moodle+: signs in to Moodle (SSO + two-factor authentication) and shows everything new in a modern interface — Chrome extension, Android app, web app and desktop application (Mac/Linux).",
   "main": "src/main/main.js",
   "scripts": {

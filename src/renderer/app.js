@@ -48,6 +48,7 @@ function App() {
     const close = () => setToasts((list) => list.filter((x) => x.id !== id));
     setToasts((list) => [...list.slice(-2), { id, text, type, close }]);
     if (!sticky) setTimeout(close, type === 'error' ? 7000 : 4500);
+    close.update = (next) => setToasts((list) => list.map((x) => (x.id === id ? { ...x, text: next } : x)));
     return close;
   }, []);
   const expiredAt = useRef(-Infinity);
@@ -282,8 +283,12 @@ function App() {
     saveMany: async (list, folderName) => {
       const files = list.map(([f, m]) => ({ url: f.url, name: f.name, size: f.size, folder: [m && m.modname === 'folder' ? m.name.replace(/\//g, '-') : '', subfolder(f)].filter(Boolean).join('/') }));
       const done = toast(t('toast.downloading', files.length), { sticky: true });
-      const r = await attempt(() => api.saveMany({ files, folderName })).finally(done);
-      if (r) toast(r.failed ? t('toast.partial', r.saved, r.failed) : t('toast.folderSaved'), { type: r.failed ? 'error' : '' });
+      const id = uid();
+      const stop = api.on('files:progress', (p) => { if (p.id === id) done.update(t('toast.progress', p.done, p.total)); }); // Android only
+      const r = await attempt(() => api.saveMany({ files, folderName, id })).finally(() => { stop(); done(); });
+      if (!r) return;
+      const text = r.failed ? t('toast.partial', r.saved, r.failed) : r.waiting ? t('toast.waiting', r.saved, r.waiting) : t('toast.folderSaved');
+      toast(r.folder ? `${text} ${t('toast.where', isolate(r.folder))}` : text, { type: r.failed ? 'error' : '' });
     },
 
     copy: (text, message) => attempt(async () => { await api.copy(text); toast(t(message)); }),

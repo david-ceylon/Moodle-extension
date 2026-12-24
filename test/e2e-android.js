@@ -33,6 +33,11 @@ const STUB = `
       },
       async requestPermissions() { window.__permAsked = true; return { notifications: 'granted' }; },
     },
+    // The real one is tested on an emulator: DownloadsTest.java
+    Downloads: {
+      addListener(ev, cb) { if (ev === 'progress') window.__progress = cb; },
+      save(o) { window.__bulk = JSON.parse(JSON.stringify(o)); return new Promise((resolve, reject) => { window.__bulkEnd = { resolve, reject: (m) => reject(new Error(m)) }; }); },
+    },
   } };
   window.cordova = { InAppBrowser: { open(url, target, opts) {
     (window.__iabCalls = window.__iabCalls || []).push({ url, target });
@@ -177,6 +182,41 @@ const STUB = `
     });
     const last = (await page.evaluate(() => window.__iabCalls)).pop();
     assert.ok(last.target === '_system' && last.url.includes('token='), 'file opened by the phone');
+
+    // "Download all" on the page of a course: everything goes to one folder of the phone
+    const course = await page.evaluate(() => window.moodle.getState().then((s) => s.data.courses.find((c) => c.sections.some((x) => x.modules.some((m) => m.modname === 'folder')))));
+    await page.evaluate((e) => window.__touch(e), { actionTypeId: JSON.stringify({ view: 'course', courseId: course.id }), notificationId: 'bulk' });
+    await page.click('.tab:has-text("Fichiers")');
+    const all = page.locator('.toolbar button:has-text("Tout télécharger")');
+    await all.click();
+    await page.waitForFunction(() => window.__bulkEnd);
+    const bulk = await page.evaluate(() => window.__bulk);
+    assert.equal(`Tout télécharger (${bulk.files.length})`, (await all.innerText()).trim());
+    assert.ok(bulk.files.length > 3 && /^Moodle\+\/[^/]+$/.test(bulk.folder), bulk.folder);
+    assert.ok(bulk.files.every((f) => f.url.startsWith(`${origin}/webservice/pluginfile.php/`) && f.url.includes('forcedownload=1') && f.url.includes(`token=${server.TOKEN}`) && typeof f.size === 'number'));
+    assert.equal(new Set(bulk.files.map((f) => f.path.toLowerCase())).size, bulk.files.length, 'no two files with the same path');
+    assert.ok(bulk.files.some((f) => f.path.includes('/')), 'the folders of Moodle are kept');
+    assert.equal((await fetch(bulk.files[0].url)).status, 200);
+    await page.evaluate((id) => { window.__progress({ id: 'other', done: 9, total: 9 }); window.__progress({ id, done: 2, total: 5 }); }, bulk.id);
+    await page.waitForSelector('.toast:has-text("Téléchargement : 2 sur 5")');
+    await page.screenshot({ path: path.join(outDir, '35-android-download-all.png') });
+    await page.evaluate(() => window.__bulkEnd.resolve({ saved: 5, failed: 0, waiting: 0 }));
+    await page.waitForSelector('.toast:has-text("Dossier enregistré")');
+    assert.ok((await page.locator('.toast').last().innerText()).replace(/[\u2068\u2069]/g, '').endsWith(`Dans Téléchargements/${bulk.folder}`));
+    assert.equal(await page.locator('.toast:has-text("Téléchargement :")').count(), 0);
+    await page.screenshot({ path: path.join(outDir, '36-android-downloaded.png') });
+    for (const [answer, message] of [
+      [{ saved: 3, failed: 2, waiting: 0 }, '3 fichiers enregistrés, 2 en échec'],
+      [{ saved: 3, failed: 0, waiting: 2 }, '2 en attente de connexion'],
+      ['[storageDenied] refused', 'Accès au stockage refusé'],
+    ]) {
+      await page.evaluate(() => { window.__bulkEnd = null; });
+      await all.click();
+      await page.waitForFunction(() => window.__bulkEnd);
+      await page.evaluate((a) => (typeof a === 'string' ? window.__bulkEnd.reject(a) : window.__bulkEnd.resolve(a)), answer);
+      await page.waitForSelector(`.toast:has-text("${message}")`);
+    }
+    console.log('⬇️  download all:', bulk.files.length, 'files →', bulk.folder);
 
     // The data stays after restarting the app
     await page.reload();
